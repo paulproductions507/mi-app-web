@@ -3600,7 +3600,7 @@ var dv=L.getItem('_mxDevice');if(dv!=='phone'&&dv!=='tablet'&&dv!=='desktop')dv=
   <div id="sim-action-bar" style="display:flex;gap:8px;margin-bottom:16px;padding:8px 0 4px;border-top:1px solid var(--border);position:sticky;bottom:0;background:var(--s1);z-index:10">
     <button onclick="if(typeof openSidebar==='function')openSidebar();" style="background:rgba(255,255,255,.06);border:1px solid var(--border);color:var(--muted);border-radius:8px;padding:7px 10px;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;flex-shrink:0" title="Abrir panel de navegación">☰ Panel</button>
     <button id="btn-aplicar-cambios" class="btn" style="flex:1;background:rgba(249,115,22,.08);border:1px solid rgba(249,115,22,.2);color:#f97316;opacity:.45;pointer-events:none;transition:all .25s;padding:7px 10px;font-size:11px;font-weight:600" onclick="_startProgress();calc();if(typeof syncSC3fromSC1==='function')syncSC3fromSC1();setTimeout(function(){if(typeof calcSab2==='function')calcSab2();_endProgress();_showToast('✅ Cambios aplicados','green',2200);},200)">Aplicar</button>
-    <button type="button" class="btn btn-ghost" style="background:rgba(255,255,255,.06);border:1px solid var(--border);color:var(--muted);padding:7px 10px;font-size:11px;flex-shrink:0" onclick="if(window._embSPConfigurar)_embSPConfigurar()" title="Dónde se agregan las carpetas para la notificación (carpeta EMBARQUES de SharePoint)">📂</button>
+    <button type="button" class="btn btn-ghost" style="background:rgba(255,255,255,.06);border:1px solid var(--border);color:var(--muted);padding:7px 10px;font-size:11px;flex-shrink:0" onclick="if(window._embSPConfigurar)_embSPConfigurar()" title="Notificación de embarque: nombre de la carpeta, abrir SharePoint y archivo de aviso (también guarda el enlace del mes)">📂</button>
     <button id="btn-confirmar-costos" type="button" class="btn btn-ghost" style="flex:1.2;background:rgba(163,113,247,.10);border:1px solid rgba(163,113,247,.35);color:#a371f7;padding:7px 10px;font-size:11px;font-weight:700;white-space:nowrap" onclick="if(window._costosToggle)_costosToggle()" title="Conformar los costos de importación: bloquea campos y cálculos y deja el embarque como Procesado">🔒 Conformar</button>
     <button id="btn-procesar-sim" class="btn btn-ghost" style="flex:1;background:rgba(63,185,80,.1);border:1px solid rgba(63,185,80,.25);color:var(--green-l);padding:7px 10px;font-size:11px;font-weight:700" onclick="procesarEmbarque()">Procesar</button>
     
@@ -40599,7 +40599,7 @@ window._plnModuloEmbarques = async function(){
   function aplicarItemsFiscal(n){
     n=parseInt(n,10); if(!(n>0)) return;
     var el=document.getElementById('s1_reng'); if(!el) return;
-    el.value=n; ev(el,'input'); ev(el,'change');
+    el.value=n; try{ el.dispatchEvent(new Event('input',{bubbles:true})); el.dispatchEvent(new Event('change',{bubbles:true})); }catch(_e){}
     try{
       // mismo mapeo que «Guardar» del modal de Honorarios: Formularios → Uso del Sistema (si no hay honorario manual / omitido)
       var noHon=window._noHonorarios===true, man=(typeof window._honManual==='number'&&window._honManual>0);
@@ -43461,12 +43461,19 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
 </script>
 
 <script id="emb-sharepoint-notif">
-/* ═══ 📨 Notificación de embarque (index) (nov-2026) — resumen del embarque en SharePoint para el correo automático (Power Automate). Envuelto en try: si falla, la app sigue igual. ═══ */
+/* ═══ 📨 Notificación de embarque (index) — MODO MANUAL SharePoint Online (nov-2026)
+   Sin carpeta sincronizada de OneDrive. Al PROCESAR el embarque se abre un panel que:
+   1) da el nombre estándar «Emb#NNNNN - N CTNS - CORREDOR (E|Z)» para copiar,
+   2) abre SharePoint en el navegador (enlace configurable, se recuerda),
+   3) descarga el archivo de aviso con ESE mismo nombre (lo que dispara el flujo de Power Automate),
+   4) queda en espera hasta que confirmas «Ya lo subí».
+   «Conformar» ya NO interviene aquí: solo bloquea campos. Envuelto en try: si falla, la app sigue igual. ═══ */
 (function(){
   if(window._embSPInst_emb_sharepoint_notif) return; window._embSPInst_emb_sharepoint_notif=true;
   try{
 
-  var LS_HIST='_embSP_emitidos_v1', DB='_embSP', ST='h';
+  var LS_HIST='_embSP_emitidos_v1', LS_URL='_embSP_url_v1';
+  var SITE_URL='https://gphdomain.sharepoint.com/sites/MERCANCIAENTRANSITO';
   var MESES=['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
   function toast(m,c,d){
     try{ if(typeof _showToast==='function'){ _showToast(m,c||'green',d||4000); return; } }catch(e){}
@@ -43474,116 +43481,14 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
   }
   function val(id){ var e=document.getElementById(id); return e?String(e.value||'').trim():''; }
   function limpia(s){ return String(s||'').replace(/[\\\/:*?"<>|~{}%&]/g,'').replace(/\s+/g,' ').trim(); } // «#» sí es válido en SharePoint
-  function idb(op,v){
-    return new Promise(function(ok,fail){
-      var r=indexedDB.open(DB,1);
-      r.onupgradeneeded=function(){ r.result.createObjectStore(ST); };
-      r.onerror=function(){ fail(r.error); };
-      r.onsuccess=function(){
-        var tx=r.result.transaction(ST,op==='get'?'readonly':'readwrite'), s=tx.objectStore(ST), q=op==='get'?s.get('dir'):s.put(v,'dir');
-        q.onsuccess=function(){ ok(q.result); }; q.onerror=function(){ fail(q.error); };
-      };
-    });
-  }
-  async function carpetaRaiz(pedir){ /* el selector de carpeta SOLO se abre desde el botón 📨 */
-    if(!window.showDirectoryPicker) return null;
-    var h=null; try{ h=await idb('get'); }catch(e){}
-    if(h){
-      try{
-        var p=await h.queryPermission({mode:'readwrite'});
-        if(p!=='granted' && pedir) p=await h.requestPermission({mode:'readwrite'});
-        if(p!=='granted') h=null;
-      }catch(e){ h=null; }
-    }
-    return h;
-  }
-  // Se llama al PULSAR Procesar (aún hay gesto del usuario): deja el permiso de la carpeta ya concedido.
-  window._embSPPreparar=async function(){
-    try{ window._embSPH=await carpetaRaiz(true); }catch(e){ window._embSPH=null; }
-    if(!window._embSPH){
-      if(!window.showDirectoryPicker){
-        await aviso('Este navegador no puede crear carpetas','Para que la app cree la carpeta del embarque en SharePoint abre la app en Chrome o Edge desde la computadora. Mientras tanto se descargará el archivo _resumen_embarque.json para subirlo a mano.');
-      } else {
-        var r=await dialogo('Falta elegir la carpeta de SharePoint','La app crea la carpeta del embarque dentro de la carpeta EMBARQUES sincronizada con OneDrive.\n\nLa carpeta se recuerda por navegador y por dirección web: la app en la web, la instalada y la local la guardan por separado, por eso hay que elegirla una vez en cada una.\n\nElige EMBARQUES (o General).',['Elegir carpeta ahora','Ahora no']);
-        if(r===0) await window._embSPConfigurar();
-      }
-    }
-    return window._embSPH;
-  };
-  window._embSPConfigurar=async function(){
-    try{
-      if(!window.showDirectoryPicker){ toast('Este navegador no puede elegir carpetas (usa Chrome o Edge en la computadora).','orange',5000); return; }
-      var h=await window.showDirectoryPicker({mode:'readwrite'}); await idb('set',h); window._embSPH=h;
-      toast('📨 Carpeta de embarques lista: «'+h.name+'». Elige la carpeta EMBARQUES (o General), sincronizada con SharePoint. Queda recordada.','green',6000);
-    }catch(e){ if(e&&e.name!=='AbortError') toast('No se pudo elegir la carpeta: '+(e.message||e),'orange',5000); }
-  };
+  function pad2(n){ return (n<10?'0':'')+n; }
+  function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+
   function nombreCarpeta(m){
     var cor=/SABABA/.test(m.corredor)?'SABABA IMPORTS':(/CIF/.test(m.corredor)?'CIF EXPRESS':String(m.corredor||'CORREDOR').replace(/,?\s*S\.?\s?A\.?$/i,''));
     return limpia('Emb#'+m.embarque+' - '+m.cantidad+' CTNS - '+cor+(m.tipoProveedor==='Exterior'?' (E)':' (Z)')+(m.tipoCarga==='Suministro'?' (S)':''));
   }
-
-  /* ── (nov-2026) Usar SIEMPRE las carpetas que ya existen en SharePoint: Año → «Mes #11 - Embarques Noviembre 2026» → «Emb#NNNNN - …» ── */
-  function norm(x){ return String(x||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase(); }
-  function esMes(name,d){
-    var n=norm(name), mes=d.getMonth()+1, anio=d.getFullYear(), mn=norm(MESES[d.getMonth()]);
-    var y=n.match(/\b(20\d\d)\b/); if(y && parseInt(y[1],10)!==anio) return false;
-    var k=n.match(/^mes\s*#?\s*0*(\d{1,2})(?!\d)/);
-    if(k) return parseInt(k[1],10)===mes;
-    var k2=n.match(/^0*(\d{1,2})(?!\d)/);
-    if(k2 && n.indexOf(mn)>=0) return parseInt(k2[1],10)===mes;
-    return n.indexOf(mn)>=0 && n.indexOf('emb#')<0;
-  }
-  function pad2(n){ return (n<10?'0':'')+n; }
-  function esAnio(name,d){ var n=norm(name); return n.indexOf(String(d.getFullYear()))>=0 && !/^mes\s*#/.test(n) && n.indexOf('emb#')!==0; }
-  function esBase(name){ return norm(name).indexOf('liquidaciones')>=0; }
-  async function subdir(h,pred){ for await (var ent of h.entries()){ if(ent[1].kind==='directory' && pred(ent[0])) return {h:ent[1],n:ent[0]}; } return null; }
-  async function buscarBase(raiz){ /* baja hasta «EMBARQUES - LIQUIDACIONES» (máx. 3 niveles) */
-    if(esBase(raiz.name)) return {h:raiz,ruta:raiz.name};
-    var cola=[{h:raiz,ruta:raiz.name,nivel:0}];
-    while(cola.length){
-      var cur=cola.shift(); if(cur.nivel>=3) continue;
-      for await (var ent of cur.h.entries()){
-        if(ent[1].kind!=='directory') continue;
-        var n=norm(ent[0]); if(n.indexOf('emb#')===0 || /^mes\s*#/.test(n)) continue;
-        if(esBase(ent[0])) return {h:ent[1],ruta:cur.ruta+' / '+ent[0]};
-        cola.push({h:ent[1],ruta:cur.ruta+' / '+ent[0],nivel:cur.nivel+1});
-      }
-    }
-    return null;
-  }
-  /* Ruta real de SharePoint:  General / EMBARQUES / EMBARQUES - LIQUIDACIONES / EMBARQUES - 2026 / Mes #11 - Embarques Noviembre 2026 / Emb#22320 - 1126 CTNS - SABABA IMPORTS (E)
-     (Sababa y CIF Express usan la misma ruta.) Si falta el año o el mes (ej. llega diciembre o enero) los crea con ese mismo formato. */
-  async function resolverRuta(raiz,d){
-    var anio=d.getFullYear(), creados=[], ruta=raiz.name;
-    var nomAnio='EMBARQUES - '+anio, nomMes='Mes #'+pad2(d.getMonth()+1)+' - Embarques '+MESES[d.getMonth()]+' '+anio;
-    if(esMes(raiz.name,d)) return {h:raiz,ruta:ruta,creados:creados};
-    var yearH=null;
-    if(esAnio(raiz.name,d)) yearH=raiz;
-    else{
-      var base=await buscarBase(raiz);
-      if(!base) return {error:'Desde «'+raiz.name+'» no encuentro la carpeta «EMBARQUES - LIQUIDACIONES». Toca 📨 y elige la carpeta EMBARQUES (o General).'};
-      ruta=base.ruta;
-      var y=await subdir(base.h,function(n){ return esAnio(n,d); });
-      if(y){ yearH=y.h; ruta+=' / '+y.n; }
-      else{ yearH=await base.h.getDirectoryHandle(nomAnio,{create:true}); creados.push(nomAnio); ruta+=' / '+nomAnio; }
-    }
-    var m=await subdir(yearH,function(n){ return esMes(n,d); });
-    if(m) return {h:m.h,ruta:ruta+' / '+m.n,creados:creados};
-    var mh=await yearH.getDirectoryHandle(nomMes,{create:true}); creados.push(nomMes);
-    return {h:mh,ruta:ruta+' / '+nomMes,creados:creados};
-  }
   function claveCorr(x){ return /SABABA/i.test(x||'')?'SABABA':(/CIF/i.test(x||'')?'CIF':String(x||'').toUpperCase()); }
-  async function leerPrevio(dir){ /* lee el _resumen_embarque*.json más reciente de la carpeta del embarque */
-    var mejor=null;
-    try{
-      for await (var ent of dir.entries()){
-        if(ent[1].kind!=='file' || !/^_resumen_embarque.*\.json$/i.test(ent[0])) continue;
-        var f=await ent[1].getFile(); if(!mejor || f.lastModified>mejor.t) mejor={t:f.lastModified,f:f};
-      }
-      if(mejor) return JSON.parse(await mejor.f.text());
-    }catch(e){}
-    return null;
-  }
   function diferencias(p,m){
     var r=[];
     if(parseInt(p.cantidad,10)!==parseInt(m.cantidad,10)) r.push('Cartones: '+p.cantidad+' → '+m.cantidad);
@@ -43591,55 +43496,113 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
     if(p.tipoProveedor && String(p.tipoProveedor)!==String(m.tipoProveedor)) r.push('Tipo: '+(p.tipoProveedor==='Exterior'?'Extranjero (E)':'Zona Libre (Z)')+' → '+(m.tipoProveedor==='Exterior'?'Extranjero (E)':'Zona Libre (Z)'));
     return r;
   }
+  function hist(){ try{ return JSON.parse(localStorage.getItem(LS_HIST)||'{}'); }catch(e){ return {}; } }
+  function marcar(nro,m){ try{ var h=hist(); h[nro]={t:Date.now(),cantidad:m&&m.cantidad,corredor:m&&m.corredor,tipoProveedor:m&&m.tipoProveedor}; localStorage.setItem(LS_HIST,JSON.stringify(h)); }catch(e){} }
 
-  function dialogo(titulo,texto,botones){ /* devuelve el índice del botón pulsado (0 = principal); Esc = último botón */
+  /* ── Enlace de SharePoint (se pega una vez; uno por mes y uno general) ── */
+  function urls(){ try{ return JSON.parse(localStorage.getItem(LS_URL)||'{}'); }catch(e){ return {}; } }
+  function mesKey(d){ return d.getFullYear()+'-'+pad2(d.getMonth()+1); }
+  function urlActual(){ var u=urls(), d=new Date(); return u[mesKey(d)]||u.general||SITE_URL; }
+  function guardarUrl(){
+    var d=new Date(), u=urls(), act=u[mesKey(d)]||u.general||'';
+    var v=window.prompt('Pega el enlace de la carpeta del mes en SharePoint (la de «Mes #'+pad2(d.getMonth()+1)+' - Embarques '+MESES[d.getMonth()]+' '+d.getFullYear()+'»).\nQueda guardado para este mes. Déjalo vacío para volver al sitio general.',act);
+    if(v===null) return false;
+    v=v.trim();
+    if(v && !/^https:\/\//i.test(v)){ toast('El enlace debe empezar con https://','orange',4000); return false; }
+    if(v) u[mesKey(d)]=v; else { delete u[mesKey(d)]; }
+    try{ localStorage.setItem(LS_URL,JSON.stringify(u)); }catch(e){}
+    toast(v?'🔗 Enlace del mes guardado':'🔗 Enlace del mes borrado (se usa el sitio general)','green',3000);
+    return true;
+  }
+
+  function copiar(txt){
+    return new Promise(function(ok){
+      function viejo(){ try{ var t=document.createElement('textarea'); t.value=txt; t.style.cssText='position:fixed;opacity:0'; document.body.appendChild(t); t.select(); var r=document.execCommand('copy'); t.remove(); ok(!!r); }catch(e){ ok(false); } }
+      try{ if(navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(txt).then(function(){ ok(true); },viejo); return; } }catch(e){}
+      viejo();
+    });
+  }
+  function textoAviso(m,carpeta){
+    var L=['AVISO DE EMBARQUE — '+carpeta,'', 'Embarque: '+m.embarque, 'Cartones: '+m.cantidad, 'Corredor: '+m.corredor,
+      'Tipo proveedor: '+m.tipoProveedor, 'Tipo embarque: '+m.tipoEmbarque, 'Tipo carga: '+m.tipoCarga,
+      'Total facturas de mercancía: '+m.totalFacturas, '', 'Facturas por departamento:'];
+    (m.departamentos||[]).forEach(function(x){ L.push('  - '+x.departamento+': '+x.facturas); });
+    if(m.actualizacion) L.push('','ACTUALIZACIÓN: '+(m.cambios||[]).join('; '));
+    L.push('','Generado: '+m.generado);
+    return L.join('\r\n');
+  }
+  function descargar(nombre,txt){
+    var a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([txt],{type:'text/plain;charset=utf-8'})); a.download=nombre;
+    document.body.appendChild(a); a.click(); setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); },500);
+  }
+
+  /* ── Panel «Notificación de embarque» (queda en espera hasta confirmar) ── */
+  var cssPuesto=false;
+  function css(){
+    if(cssPuesto) return; cssPuesto=true;
+    var s=document.createElement('style');
+    s.textContent='@keyframes _nsDots{0%,20%{opacity:.2}50%{opacity:1}100%{opacity:.2}}'
+      +'#_ns_ov .ns-d span{animation:_nsDots 1.2s infinite;display:inline-block}#_ns_ov .ns-d span:nth-child(2){animation-delay:.2s}#_ns_ov .ns-d span:nth-child(3){animation-delay:.4s}'
+      +'#_ns_ov button{font-family:inherit}';
+    document.head.appendChild(s);
+  }
+  function panel(m,carpeta,nota){
+    css();
+    var old=document.getElementById('_ns_ov'); if(old) old.remove();
+    var d=new Date(), nombreArch=carpeta+'.txt';
+    var ov=document.createElement('div'); ov.id='_ns_ov';
+    ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.62);z-index:2147483000;display:flex;align-items:center;justify-content:center;padding:14px;font-family:system-ui,sans-serif';
+    var B='padding:9px 14px;border-radius:9px;cursor:pointer;font-size:13px;font-weight:700;';
+    var P=B+'border:0;background:#2de2c9;color:#04252b;', S=B+'border:1px solid #17697a;background:transparent;color:#f1fffc;font-weight:600;';
+    ov.innerHTML='<div style="background:#08303a;color:#f1fffc;border:1px solid #17697a;border-radius:14px;max-width:500px;width:100%;max-height:92vh;overflow:auto;padding:18px;box-shadow:0 20px 50px #000a">'
+      +'<div style="font-size:17px;font-weight:800;margin-bottom:2px">📨 Notificación del embarque #'+esc(m.embarque)+'</div>'
+      +'<div style="font-size:12px;opacity:.75;margin-bottom:12px">Ruta: Embarques › EMBARQUES - '+d.getFullYear()+' › Mes #'+pad2(d.getMonth()+1)+' - Embarques '+MESES[d.getMonth()]+' '+d.getFullYear()+'</div>'
+      +(nota?'<div style="font-size:12px;color:#ffd08a;background:rgba(240,136,62,.12);border:1px solid rgba(240,136,62,.35);border-radius:8px;padding:8px 10px;margin-bottom:10px">'+esc(nota)+'</div>':'')
+      +'<div style="font-size:12px;font-weight:700;margin:6px 0 4px">1 · Nombre de la carpeta</div>'
+      +'<div style="display:flex;gap:8px;align-items:stretch"><div id="_ns_nom" style="flex:1;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;background:#04252b;border:1px solid #17697a;border-radius:8px;padding:9px 10px;word-break:break-all;user-select:all">'+esc(carpeta)+'</div>'
+      +'<button id="_ns_cp" style="'+S+'">Copiar</button></div>'
+      +'<div style="font-size:12px;font-weight:700;margin:12px 0 4px">2 · SharePoint</div>'
+      +'<div style="display:flex;gap:8px;flex-wrap:wrap"><button id="_ns_ab" style="'+P+'">Abrir SharePoint</button><button id="_ns_cf" style="'+S+'" title="Pegar el enlace de la carpeta del mes para que abra directo ahí">🔗 Enlace</button></div>'
+      +'<div style="font-size:11px;opacity:.7;margin-top:4px">Nuevo › Carpeta › pegar el nombre.</div>'
+      +'<div style="font-size:12px;font-weight:700;margin:12px 0 4px">3 · Archivo de aviso (dispara el correo)</div>'
+      +'<button id="_ns_dl" style="'+S+'">⬇ Descargar «'+esc(nombreArch)+'»</button>'
+      +'<div style="font-size:11px;opacity:.7;margin-top:4px">Arrástralo dentro de la carpeta que acabas de crear. Debe conservar su nombre.</div>'
+      +'<div class="ns-d" style="margin:14px 0 10px;font-size:13px;opacity:.9">Esperando confirmación<span>.</span><span>.</span><span>.</span></div>'
+      +'<div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap"><button id="_ns_no" style="'+S+'">Ahora no</button><button id="_ns_ok" style="'+P+'">✅ Ya lo subí</button></div>'
+      +'</div>';
+    document.body.appendChild(ov);
+    function cerrar(){ try{ document.removeEventListener('keydown',kd,true); ov.remove(); }catch(e){} }
+    function kd(e){ if(e.key==='Escape'){ e.preventDefault(); cerrar(); } }
+    document.addEventListener('keydown',kd,true);
+    function $(id){ return ov.querySelector('#'+id); }
+    $('_ns_cp').onclick=async function(){ var ok=await copiar(carpeta); $('_ns_cp').textContent=ok?'¡Copiado!':'Selecciona y copia'; setTimeout(function(){ try{ $('_ns_cp').textContent='Copiar'; }catch(e){} },1800); };
+    $('_ns_ab').onclick=function(){ try{ window.open(urlActual(),'_blank','noopener'); }catch(e){} };
+    $('_ns_cf').onclick=function(){ guardarUrl(); };
+    $('_ns_dl').onclick=function(){ descargar(nombreArch,textoAviso(m,carpeta)); };
+    $('_ns_no').onclick=function(){ cerrar(); toast('📨 Pendiente: reabre con el botón 📂 cuando quieras emitir la notificación','blue',4500); };
+    $('_ns_ok').onclick=function(){ marcar(String(m.embarque),m); cerrar(); toast('📨 Listo. El correo sale en cerca de 1 minuto cuando el flujo detecte el archivo.','green',6000); };
+    return ov;
+  }
+
+  function dialogo(titulo,texto,botones){
     return new Promise(function(ok){
       var ov=document.createElement('div');
-      ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:2147483000;display:flex;align-items:center;justify-content:center;padding:16px;font-family:system-ui,sans-serif';
+      ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:2147483100;display:flex;align-items:center;justify-content:center;padding:16px;font-family:system-ui,sans-serif';
       var caja=document.createElement('div');
       caja.style.cssText='background:#08303a;color:#f1fffc;border:1px solid #17697a;border-radius:14px;max-width:460px;width:100%;padding:20px;box-shadow:0 20px 50px #000a';
       var t=document.createElement('div'); t.style.cssText='font-size:17px;font-weight:700;margin-bottom:8px'; t.textContent=titulo;
       var x=document.createElement('div'); x.style.cssText='font-size:14px;line-height:1.45;opacity:.92;white-space:pre-line;margin-bottom:16px'; x.textContent=texto;
       var fila=document.createElement('div'); fila.style.cssText='display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap';
-      function fin(v){ try{ document.removeEventListener('keydown',kd,true); ov.remove(); }catch(e){} ok(v); }
-      function kd(e){ if(e.key==='Escape'){ e.preventDefault(); fin(botones.length-1); } }
+      function fin(v){ try{ ov.remove(); }catch(e){} ok(v); }
       botones.forEach(function(txt,i){
         var b=document.createElement('button'); b.textContent=txt;
         b.style.cssText='padding:9px 18px;border-radius:9px;cursor:pointer;'+(i===0?'border:0;background:#2de2c9;color:#04252b;font-weight:700':'border:1px solid #17697a;background:transparent;color:#f1fffc');
         b.addEventListener('click',function(){ fin(i); }); fila.appendChild(b);
       });
-      caja.appendChild(t); caja.appendChild(x); caja.appendChild(fila); ov.appendChild(caja);
-      document.addEventListener('keydown',kd,true); document.body.appendChild(ov);
-      try{ fila.firstChild.focus(); }catch(e){}
+      caja.appendChild(t); caja.appendChild(x); caja.appendChild(fila); ov.appendChild(caja); document.body.appendChild(ov);
     });
   }
-  function aviso(titulo,texto){ return dialogo(titulo,texto,['Entendido']); }
-  function preguntar(titulo,texto){ /* Sí / No; «No» queda como opción principal */
-    return new Promise(function(ok){
-      var ov=document.createElement('div');
-      ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:2147483000;display:flex;align-items:center;justify-content:center;padding:16px;font-family:system-ui,sans-serif';
-      ov.innerHTML='<div style="background:#08303a;color:#f1fffc;border:1px solid #17697a;border-radius:14px;max-width:440px;width:100%;padding:20px;box-shadow:0 20px 50px #000a">'
-        +'<div style="font-size:17px;font-weight:700;margin-bottom:8px"></div><div style="font-size:14px;line-height:1.45;opacity:.92;white-space:pre-line;margin-bottom:16px"></div>'
-        +'<div style="display:flex;gap:10px;justify-content:flex-end"><button data-r="0" style="padding:9px 18px;border-radius:9px;border:0;background:#2de2c9;color:#04252b;font-weight:700;cursor:pointer">No</button>'
-        +'<button data-r="1" style="padding:9px 18px;border-radius:9px;border:1px solid #17697a;background:transparent;color:#f1fffc;cursor:pointer">Sí, reemplazar</button></div></div>';
-      ov.firstChild.children[0].textContent=titulo; ov.firstChild.children[1].textContent=texto;
-      function fin(v){ try{ document.removeEventListener('keydown',kd,true); ov.remove(); }catch(e){} ok(v); }
-      function kd(e){ if(e.key==='Escape'){ e.preventDefault(); fin(false); } }
-      ov.addEventListener('click',function(e){ var b=e.target.closest&&e.target.closest('button[data-r]'); if(b) fin(b.getAttribute('data-r')==='1'); });
-      document.addEventListener('keydown',kd,true); document.body.appendChild(ov);
-      try{ ov.querySelector('button[data-r="0"]').focus(); }catch(e){}
-    });
-  }
-  async function buscarEmbarque(mesH,nro){
-    var num=String(nro).replace(/[^0-9A-Za-z]/g,'').replace(/^0+/,'');
-    var re=new RegExp('^emb\\s*#\\s*0*'+num+'(?![0-9])','i');
-    for await (var ent of mesH.entries()){
-      if(ent[1].kind==='directory' && re.test(norm(ent[0]))) return {h:ent[1],nombre:ent[0]};
-    }
-    return null;
-  }
-  async function existeArchivo(dir,nom){ try{ await dir.getFileHandle(nom); return true; }catch(e){ return false; } }
-  function sello(d){ function p(n){ return (n<10?'0':'')+n; } return d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+'-'+p(d.getHours())+p(d.getMinutes())+p(d.getSeconds()); }
+
   function agrupar(lineas,fDept,fNum){
     var merc=lineas.filter(function(l){ return l && (l.tipoFac||'mercancia')==='mercancia'; }), por={};
     merc.forEach(function(l){
@@ -43651,45 +43614,28 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
       .sort(function(a,b){ return b.facturas-a.facturas || (a.departamento<b.departamento?-1:1); });
     return {merc:merc,deps:deps,total:deps.reduce(function(s,x){ return s+x.facturas; },0)};
   }
-  function hist(){ try{ return JSON.parse(localStorage.getItem(LS_HIST)||'{}'); }catch(e){ return {}; } }
-  function marcar(nro,m){ try{ var h=hist(); h[nro]={t:Date.now(),cantidad:m&&m.cantidad,corredor:m&&m.corredor,tipoProveedor:m&&m.tipoProveedor}; localStorage.setItem(LS_HIST,JSON.stringify(h)); }catch(e){} }
-  function descargar(nombre,txt){
-    var a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([txt],{type:'application/json'})); a.download=nombre;
-    document.body.appendChild(a); a.click(); setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); },500);
-  }
-  async function emitirManifest(m,forzar,raizPrev,silencioso){
+
+  async function emitirManual(m,forzar,silencioso){
     try{
       var nro=String(m.embarque||'');
       if(!nro || /^(UNI|EMB)-\d{10,}$/i.test(nro) || /^\d{13}$/.test(nro)) return {ok:false,motivo:'sin número de embarque'};
       if(!m.departamentos.length){ toast('📨 Sin facturas de mercancía: no se emitió la notificación de embarque','orange',4500); return {ok:false,motivo:'sin facturas'}; }
-      var txt=JSON.stringify(m,null,2), carpeta=nombreCarpeta(m), d=new Date(), liq=false;
-      var raiz=raizPrev||window._embSPH||null; if(!raiz){ try{ raiz=await carpetaRaiz(true); }catch(e){ raiz=null; } }
-      if(!raiz){ descargar('_resumen_embarque.json',txt); await aviso('No se creó la carpeta del embarque','No hay carpeta de SharePoint elegida en este navegador. Se descargó _resumen_embarque.json.\n\nCrea a mano la carpeta:\n'+carpeta+'\ny sube ahí el archivo; o toca 📨 en la app, elige EMBARQUES y vuelve a emitir.'); return {ok:false,descargado:true}; }
-      var rt=await resolverRuta(raiz,d);
-      if(rt.error){ descargar('_resumen_embarque.json',txt); await aviso('No se creó la carpeta del embarque',rt.error+'\n\nSe descargó _resumen_embarque.json.'); return {ok:false,descargado:true}; }
-      var ex=await buscarEmbarque(rt.h,nro), c, nuevaCarpeta=false, cambios=[], reemplazo=false;
-      if(ex){
-        /* El embarque ya tiene carpeta (aunque le hayan cambiado el nombre): NO se envía correo, salvo actualización real o confirmación */
-        c=ex.h; carpeta=ex.nombre;
-        var prev=await leerPrevio(c); if(!prev){ var hh=hist()[nro]; if(hh && typeof hh==='object') prev=hh; }
-        cambios=prev?diferencias(prev,m):[];
-        if(!forzar && !cambios.length && silencioso && hist()[nro]){ return {ok:true,omitido:true}; } /* ya se emitió al conformar: no volver a preguntar */
-        if(!forzar && !cambios.length){
-          var si=await preguntar('Esta carpeta ya existe','El embarque '+nro+' ya tiene carpeta:\n«'+carpeta+'»\n\nNo cambió la cantidad de cartones, el corredor ni el tipo (E/Z).\n¿Deseas reemplazar? Si dices Sí se enviará OTRO correo.');
-          if(!si){ toast('📨 Embarque '+nro+' ya existe: no se envió correo.','green',5000); return {ok:true,omitido:true}; }
-          reemplazo=true;
-        }
-      } else { c=await rt.h.getDirectoryHandle(carpeta,{create:true}); nuevaCarpeta=true; }
-      if(cambios.length||reemplazo){ m.actualizacion=true; m.cambios=cambios.length?cambios:['Reemplazo confirmado por el usuario']; txt=JSON.stringify(m,null,2); }
-      var nomJson='_resumen_embarque.json';
-      if(await existeArchivo(c,nomJson)) nomJson='_resumen_embarque_'+sello(d)+'.json'; // el flujo solo dispara con archivos NUEVOS
-      var fh=await c.getFileHandle(nomJson,{create:true}), w=await fh.createWritable();
-      await w.write(txt); await w.close();
-      marcar(nro,m);
-      toast('📨 '+(cambios.length?'Actualización emitida ('+cambios.join('; ')+')':'Notificación emitida')+' · '+(nuevaCarpeta?'carpeta NUEVA: ':'carpeta existente: ')+rt.ruta+' / '+carpeta+(rt.creados.length?' · creado: '+rt.creados.join(', '):''),(nuevaCarpeta||rt.creados.length)?'orange':'green',8000);
-      return {ok:true,carpeta:carpeta};
+      var carpeta=nombreCarpeta(m), prev=hist()[nro], cambios=[], nota='';
+      if(prev && typeof prev==='object') cambios=diferencias(prev,m);
+      if(prev && !forzar && !cambios.length){
+        if(silencioso) return {ok:true,omitido:true};                 // ya se emitió: no volver a abrir el panel al guardar
+        var r=await dialogo('Ya se emitió este embarque','El embarque '+nro+' ya tiene notificación.\n\nNo cambió la cantidad de cartones, el corredor ni el tipo (E/Z).\n¿Deseas emitir otra?',['No','Sí, emitir otra']);
+        if(r!==1) return {ok:true,omitido:true};
+        nota='Reemplazo confirmado: se enviará OTRO correo.';
+      }
+      if(cambios.length){
+        m.actualizacion=true; m.cambios=cambios;
+        nota='Actualización ('+cambios.join('; ')+'). El nombre cambió: crea la carpeta nueva (o renombra la anterior) y sube el aviso nuevo; el flujo solo dispara con archivos NUEVOS.';
+      }
+      panel(m,carpeta,nota);
+      return {ok:true,carpeta:carpeta,panel:true};                    // no bloquea el guardado: el panel queda en espera
     }catch(e){
-      console.warn('embSP:',e); try{ await aviso('No se pudo emitir la notificación del embarque',String(e&&e.message||e)+'\n\nRevisa que la carpeta elegida siga disponible y vuelve a intentarlo (📨).'); }catch(x){}
+      console.warn('embSP:',e); try{ await dialogo('No se pudo preparar la notificación del embarque',String(e&&e.message||e),['Entendido']); }catch(x){}
       return {ok:false,error:String(e&&e.message||e)};
     }
   }
@@ -43700,16 +43646,24 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
     var sab=(typeof compar!=='undefined'&&compar==='sababa');
     var ext=(typeof tipo!=='undefined'&&tipo==='EXT');
     var sumi=g.merc.some(function(l){ return String(l.deptCat||'').toUpperCase().indexOf('SUMI')>=0; }) || /suministro|supply/i.test(val('s1_desc_emb'));
-    return { v:2, embarque:nro, cantidad:parseInt(val('s1_cartones'),10)||0,
+    return { v:3, embarque:nro, cantidad:parseInt(val('s1_cartones'),10)||0,
       corredor:sab?'SABABA IMPORTS, S.A.':'CIF EXPRESS, S.A.', tipoProveedor:ext?'Exterior':'Zona Libre',
       tipoEmbarque:sab?'Local':'Liquidación', tipoCarga:sumi?'Suministro':'Mercancía',
       totalFacturas:g.total, departamentos:g.deps, generado:new Date().toISOString() };
   }
+
+  /* API pública (mismos nombres que antes, para no tocar el resto de la app) */
+  window._embSPPreparar=async function(){ return true; };                       // ya no hay permisos de carpeta que pedir
+  window._embSPConfigurar=function(){                                         // botón 📂: reabre el panel del embarque actual
+    var nro=val('s1_nro_emb');
+    if(!nro){ if(!guardarUrl()) return; return; }
+    return emitirManual(armar(nro),true,false);
+  };
   window._embSPEmitir=function(nombre,forzar,silencioso){
     var nro=val('s1_nro_emb')||String(nombre||'').replace(/^EMB-?/i,'');
-    return emitirManifest(armar(nro),forzar,undefined,silencioso);
+    return emitirManual(armar(nro),forzar,silencioso);
   };
-  window._embSPReemitir=function(){ return window._embSPEmitir(val('s1_nro_emb'),true); };
+  window._embSPReemitir=function(){ return window._embSPEmitir(val('s1_nro_emb'),true,false); };
 
   }catch(e){ console.warn("embSP init",e); }
 })();
@@ -43826,7 +43780,6 @@ body.costos-lock #btn-aplicar-cambios{opacity:.3!important;pointer-events:none!i
       var nro=val('s1_nro_emb');
       if(!nro){ toast('⚠️ Falta el N° de embarque','orange',3000); return; }
       if(!(parseFloat(val('s1_cif'))>0 || parseFloat(val('s1_fob'))>0)){ toast('⚠️ No hay valores para costear','orange',3000); return; }
-      try{ if(window._embSPPreparar) await window._embSPPreparar(); }catch(e){} /* con el clic aún activo: permiso/selección de la carpeta de SharePoint */
       if(!confirm('¿Conformar los costos de importación del embarque #'+nro+'?\n\nSe bloquean todos los campos y cálculos y el embarque queda como PROCESADO.')) return;
       window._costosBypass=true;
       try{ if(typeof calc==='function') calc(); if(typeof syncSC3fromSC1==='function') syncSC3fromSC1(); }catch(e){ console.warn(e); }
@@ -43839,8 +43792,6 @@ body.costos-lock #btn-aplicar-cambios{opacity:.3!important;pointer-events:none!i
         persistir('procesado');
         lockUI(true);
         animacion(nro);
-        /* (nov-2026) Conformar deja el embarque PROCESADO sin pasar por «Procesar Embarque»: aquí también se crea la carpeta y se emite la notificación */
-        try{ if(window._embSPEmitir) window._embSPEmitir(nro,false,false); }catch(e){ console.warn('embSP conformar',e); }
       },250);
     }
 
