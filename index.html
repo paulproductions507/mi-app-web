@@ -3601,7 +3601,7 @@ var dv=L.getItem('_mxDevice');if(dv!=='phone'&&dv!=='tablet'&&dv!=='desktop')dv=
     <button onclick="if(typeof openSidebar==='function')openSidebar();" style="background:rgba(255,255,255,.06);border:1px solid var(--border);color:var(--muted);border-radius:8px;padding:7px 10px;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;flex-shrink:0" title="Abrir panel de navegación">☰ Panel</button>
     <button id="btn-aplicar-cambios" class="btn" style="flex:1;background:rgba(249,115,22,.08);border:1px solid rgba(249,115,22,.2);color:#f97316;opacity:.45;pointer-events:none;transition:all .25s;padding:7px 10px;font-size:11px;font-weight:600" onclick="_startProgress();calc();if(typeof syncSC3fromSC1==='function')syncSC3fromSC1();setTimeout(function(){if(typeof calcSab2==='function')calcSab2();_endProgress();_showToast('✅ Cambios aplicados','green',2200);},200)">Aplicar</button>
     <button type="button" class="btn btn-ghost" style="background:rgba(255,255,255,.06);border:1px solid var(--border);color:var(--muted);padding:7px 10px;font-size:11px;flex-shrink:0" onclick="if(window._embSPConfigurar)_embSPConfigurar()" title="Notificación de embarque: nombre de la carpeta, abrir SharePoint y archivo de aviso (también guarda el enlace del mes)">📂</button>
-    <button id="btn-confirmar-costos" type="button" class="btn btn-ghost" style="flex:1.2;background:rgba(163,113,247,.10);border:1px solid rgba(163,113,247,.35);color:#a371f7;padding:7px 10px;font-size:11px;font-weight:700;white-space:nowrap" onclick="if(window._costosToggle)_costosToggle()" title="Conformar los costos de importación: bloquea campos y cálculos y deja el embarque como Procesado">🔒 Conformar</button>
+    <button id="btn-confirmar-costos" type="button" class="btn btn-ghost" style="flex:1.2;background:rgba(163,113,247,.10);border:1px solid rgba(163,113,247,.35);color:#a371f7;padding:7px 10px;font-size:11px;font-weight:700;white-space:nowrap" onclick="if(window._costosToggle)_costosToggle()" title="Confirmar los costos de importación: bloquea campos y cálculos (candado). No emite la notificación.">🔒 Confirmar costos</button>
     <button id="btn-procesar-sim" class="btn btn-ghost" style="flex:1;background:rgba(63,185,80,.1);border:1px solid rgba(63,185,80,.25);color:var(--green-l);padding:7px 10px;font-size:11px;font-weight:700" onclick="procesarEmbarque()">Procesar</button>
     
     <button id="btn-calcular-sim" class="btn btn-green" style="display:none;flex:1;padding:7px 10px;font-size:11px" onclick="_startProgress();calcAndShow()">Calcular</button>
@@ -40568,7 +40568,7 @@ window._plnModuloEmbarques = async function(){
         // (nov-2026) Al aplicar se activa 🔄 Actualizar: re-compara facturas y repinta gráficas/porcentajes por departamento.
         //   Espera a que terminen los ajustes diferidos (Tesoro, subtotal fiscal, grupos) para repintar con todo ya aplicado.
         var _tardio=!!((S.rep&&S.rep.tesoro)||S.fiscal.sub>0||S.fiscal.items>0||S.rows.some(function(r){ try{ return clasificar(rowObj(r)).k==='info'; }catch(e){ return false; } }));
-        setTimeout(function(){ try{ if(typeof window._provActualizarLineas==='function') window._provActualizarLineas(); }catch(e){ console.warn(e); } },_tardio?1500:350);
+        setTimeout(function(){ try{ if(typeof applyInvToForm==='function') applyInvToForm(); else if(typeof window._provActualizarLineas==='function') window._provActualizarLineas(); }catch(e){ console.warn(e); } },_tardio?1500:350);   /* (nov-2026) una sola vuelta: actualiza y aplica al formulario → Campo Valor */
       }
       cerrar();
     }catch(err){
@@ -43460,6 +43460,20 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
 })();
 </script>
 
+<script id="aplicar-form-actualiza">
+/* (nov-2026) «Aplicar al formulario → Campo Valor» hace primero el 🔄 Actualizar (silencioso), igual que «Aplicar a facturas»: una sola vuelta. */
+(function(){
+  try{
+    var o=window.applyInvToForm; if(typeof o!=='function' || o._au) return;
+    var w=async function(){
+      var self=this, a=arguments;
+      try{ if(typeof window._provActualizarLineas==='function') await window._provActualizarLineas(true); }catch(e){ console.warn(e); }
+      return o.apply(self,a);
+    };
+    w._au=true; window.applyInvToForm=w;
+  }catch(e){ console.warn('aplicar-form-actualiza',e); }
+})();
+</script>
 <script id="emb-sharepoint-notif">
 /* ═══ 📨 Notificación de embarque (index) — MODO MANUAL SharePoint Online (nov-2026)
    Sin carpeta sincronizada de OneDrive. Al PROCESAR el embarque se abre un panel que:
@@ -43532,11 +43546,33 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
     return L.join('\r\n');
   }
   function descargar(nombre,txt){
-    var a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([txt],{type:'text/plain;charset=utf-8'})); a.download=nombre;
+    var a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([txt],{type:'application/json;charset=utf-8'})); a.download=nombre;
     document.body.appendChild(a); a.click(); setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); },500);
   }
 
   /* ── Panel «Notificación de embarque» (queda en espera hasta confirmar) ── */
+  /* Pendientes: el panel queda guardado hasta que confirmes «Ya lo subí» (sobrevive a recargas) */
+  var LS_PEND='_embSP_pend_v1';
+  function pendGet(){ try{ return JSON.parse(localStorage.getItem(LS_PEND)||'{}'); }catch(e){ return {}; } }
+  function pendSet(o){ try{ localStorage.setItem(LS_PEND,JSON.stringify(o)); }catch(e){} }
+  function pendUltimo(){ var o=pendGet(), ks=Object.keys(o); if(!ks.length) return null; ks.sort(function(a,b){ return (o[a].t||0)-(o[b].t||0); }); return o[ks[ks.length-1]]; }
+  window._embSPAbierto=false; window._embSPDespues=null;
+  function setAbierto(v){
+    window._embSPAbierto=v;
+    if(!v && window._embSPDespues){ var f=window._embSPDespues; window._embSPDespues=null; setTimeout(function(){ try{ f(); }catch(e){} },300); }
+  }
+  function chip(){
+    var o=pendGet(), ks=Object.keys(o), c=document.getElementById('_ns_chip');
+    if(!ks.length){ if(c) c.remove(); return; }
+    var u=pendUltimo();
+    if(!c){
+      c=document.createElement('button'); c.id='_ns_chip'; c.type='button';
+      c.style.cssText='position:fixed;left:14px;bottom:calc(86px + env(safe-area-inset-bottom,0px));z-index:9500;background:#08303a;color:#f1fffc;border:1px solid #2de2c9;border-radius:999px;padding:9px 14px;font-size:12px;font-weight:700;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.45);font-family:system-ui,sans-serif';
+      c.onclick=function(){ var x=pendUltimo(); if(x) panel(x.m,x.carpeta,x.nota); };
+      document.body.appendChild(c);
+    }
+    c.textContent='📨 Notificación pendiente · #'+u.m.embarque+(ks.length>1?' (+'+(ks.length-1)+')':'');
+  }
   var cssPuesto=false;
   function css(){
     if(cssPuesto) return; cssPuesto=true;
@@ -43549,7 +43585,9 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
   function panel(m,carpeta,nota){
     css();
     var old=document.getElementById('_ns_ov'); if(old) old.remove();
-    var d=new Date(), nombreArch=carpeta+'.txt';
+    var _pe=pendGet(); _pe[String(m.embarque)]={t:Date.now(),m:m,carpeta:carpeta,nota:nota||''}; pendSet(_pe);   // queda pendiente hasta confirmar
+    setAbierto(true); chip();
+    var d=new Date(), nombreArch=carpeta+'.json';
     var ov=document.createElement('div'); ov.id='_ns_ov';
     ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.62);z-index:2147483000;display:flex;align-items:center;justify-content:center;padding:14px;font-family:system-ui,sans-serif';
     var B='padding:9px 14px;border-radius:9px;cursor:pointer;font-size:13px;font-weight:700;';
@@ -43566,21 +43604,21 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
       +'<div style="font-size:11px;opacity:.7;margin-top:4px">Nuevo › Carpeta › pegar el nombre.</div>'
       +'<div style="font-size:12px;font-weight:700;margin:12px 0 4px">3 · Archivo de aviso (dispara el correo)</div>'
       +'<button id="_ns_dl" style="'+S+'">⬇ Descargar «'+esc(nombreArch)+'»</button>'
-      +'<div style="font-size:11px;opacity:.7;margin-top:4px">Arrástralo dentro de la carpeta que acabas de crear. Debe conservar su nombre.</div>'
+      +'<div style="font-size:11px;opacity:.7;margin-top:4px">Arrástralo dentro de la carpeta que acabas de crear. Debe conservar su nombre. (Si prefieres, crea a mano cualquier archivo con ese mismo nombre: el flujo lee los datos del nombre.)</div>'
       +'<div class="ns-d" style="margin:14px 0 10px;font-size:13px;opacity:.9">Esperando confirmación<span>.</span><span>.</span><span>.</span></div>'
       +'<div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap"><button id="_ns_no" style="'+S+'">Ahora no</button><button id="_ns_ok" style="'+P+'">✅ Ya lo subí</button></div>'
       +'</div>';
     document.body.appendChild(ov);
-    function cerrar(){ try{ document.removeEventListener('keydown',kd,true); ov.remove(); }catch(e){} }
+    function cerrar(){ try{ document.removeEventListener('keydown',kd,true); ov.remove(); }catch(e){} chip(); setAbierto(false); }
     function kd(e){ if(e.key==='Escape'){ e.preventDefault(); cerrar(); } }
     document.addEventListener('keydown',kd,true);
     function $(id){ return ov.querySelector('#'+id); }
     $('_ns_cp').onclick=async function(){ var ok=await copiar(carpeta); $('_ns_cp').textContent=ok?'¡Copiado!':'Selecciona y copia'; setTimeout(function(){ try{ $('_ns_cp').textContent='Copiar'; }catch(e){} },1800); };
     $('_ns_ab').onclick=function(){ try{ window.open(urlActual(),'_blank','noopener'); }catch(e){} };
     $('_ns_cf').onclick=function(){ guardarUrl(); };
-    $('_ns_dl').onclick=function(){ descargar(nombreArch,textoAviso(m,carpeta)); };
-    $('_ns_no').onclick=function(){ cerrar(); toast('📨 Pendiente: reabre con el botón 📂 cuando quieras emitir la notificación','blue',4500); };
-    $('_ns_ok').onclick=function(){ marcar(String(m.embarque),m); cerrar(); toast('📨 Listo. El correo sale en cerca de 1 minuto cuando el flujo detecte el archivo.','green',6000); };
+    $('_ns_dl').onclick=function(){ descargar(nombreArch,JSON.stringify(m,null,2)); };
+    $('_ns_no').onclick=function(){ cerrar(); toast('📨 Queda pendiente: toca el aviso «Notificación pendiente» o el botón 📂 cuando quieras emitirla','blue',5000); };
+    $('_ns_ok').onclick=function(){ marcar(String(m.embarque),m); var _p2=pendGet(); delete _p2[String(m.embarque)]; pendSet(_p2); cerrar(); toast('📨 Listo. El correo sale en cerca de 1 minuto cuando el flujo detecte el archivo.','green',6000); };
     return ov;
   }
 
@@ -43655,8 +43693,8 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
   /* API pública (mismos nombres que antes, para no tocar el resto de la app) */
   window._embSPPreparar=async function(){ return true; };                       // ya no hay permisos de carpeta que pedir
   window._embSPConfigurar=function(){                                         // botón 📂: reabre el panel del embarque actual
-    var nro=val('s1_nro_emb');
-    if(!nro){ if(!guardarUrl()) return; return; }
+    var nro=val('s1_nro_emb'), pu=pendUltimo();
+    if(!nro){ if(pu){ panel(pu.m,pu.carpeta,pu.nota); return; } guardarUrl(); return; }
     return emitirManual(armar(nro),true,false);
   };
   window._embSPEmitir=function(nombre,forzar,silencioso){
@@ -43664,6 +43702,18 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
     return emitirManual(armar(nro),forzar,silencioso);
   };
   window._embSPReemitir=function(){ return window._embSPEmitir(val('s1_nro_emb'),true,false); };
+
+  /* La cuenta regresiva de «¡Embarque Procesado!» recarga la app: mientras el panel esté abierto se espera a que lo cierres */
+  (function(){
+    var o=window._recargarAlInicio; if(typeof o!=='function' || o._sp) return;
+    var w=function(){
+      if(window._embSPAbierto){ var a=arguments; window._embSPDespues=function(){ o.apply(null,a); }; toast('📨 Termina la notificación del embarque; después vuelve al inicio','blue',4500); return; }
+      return o.apply(this,arguments);
+    };
+    w._sp=true; window._recargarAlInicio=w;
+  })();
+  function iniciarChip(){ try{ chip(); }catch(e){} }
+  if(document.readyState==='complete') iniciarChip(); else window.addEventListener('load',iniciarChip);
 
   }catch(e){ console.warn("embSP init",e); }
 })();
@@ -43679,7 +43729,8 @@ body.costos-lock #btn-aplicar-cambios{opacity:.3!important;pointer-events:none!i
 #btn-confirmar-costos.on{background:rgba(63,185,80,.14)!important;border-color:rgba(63,185,80,.5)!important;color:var(--green-l,#3fb950)!important}
 #_cc_ov{position:fixed;inset:0;z-index:2000000;background:rgba(5,10,18,.88);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;text-align:center;opacity:0;transition:opacity .25s;cursor:pointer}
 #_cc_ov.in{opacity:1}
-#_cc_ov svg{width:132px;height:132px;overflow:visible;filter:drop-shadow(0 0 18px rgba(63,185,80,.55))}
+#_cc_ov>svg{width:132px;height:132px;overflow:visible;filter:drop-shadow(0 0 18px rgba(63,185,80,.55))}
+#_cc_ov .cc-b svg{width:14px;height:14px;filter:none;vertical-align:-2px}
 #_cc_ov .cc-ring{fill:rgba(63,185,80,.08);stroke:#3fb950;stroke-width:5;stroke-linecap:round;stroke-dasharray:327;stroke-dashoffset:327;transform:rotate(-90deg);transform-origin:60px 60px;animation:_cc_draw .75s ease-out .1s forwards}
 #_cc_ov .cc-chk{fill:none;stroke:#3fb950;stroke-width:8;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:80;stroke-dashoffset:80;animation:_cc_draw .4s ease-out .75s forwards}
 #_cc_ov .cc-pulse{fill:none;stroke:#3fb950;stroke-width:2;opacity:0;transform-origin:60px 60px;animation:_cc_pulse 1s ease-out 1.1s 1}
@@ -43743,8 +43794,8 @@ body.costos-lock #btn-aplicar-cambios{opacity:.3!important;pointer-events:none!i
       document.body.classList.toggle('costos-lock',!!on);
       if(on){ bloquearUI(); observar(true); } else { observar(false); liberarUI(); }
       var b=document.getElementById('btn-confirmar-costos'); if(!b) return;
-      if(on){ b.classList.add('on'); b.textContent='✅ Conformado'; b.title='Costos de importación conformados. Toca para desbloquear (el primer cambio pasa el embarque a PARCIAL)'; }
-      else  { b.classList.remove('on'); b.textContent='🔒 Conformar'; b.title='Conformar los costos de importación: bloquea campos y cálculos y deja el embarque como Procesado'; }
+      if(on){ b.classList.add('on'); b.textContent='✅ Costos confirmados'; b.title='Costos de importación confirmados. Toca para desbloquear (el primer cambio pasa el embarque a PARCIAL)'; }
+      else  { b.classList.remove('on'); b.textContent='🔒 Confirmar costos'; b.title='Confirmar los costos de importación: bloquea campos y cálculos (candado)'; }
     }
 
     // ── Persistir el estatus en el embarque ya guardado (si existe) ──
@@ -43765,7 +43816,7 @@ body.costos-lock #btn-aplicar-cambios{opacity:.3!important;pointer-events:none!i
       var old=document.getElementById('_cc_ov'); if(old) old.remove();
       var ov=document.createElement('div'); ov.id='_cc_ov';
       ov.innerHTML='<svg viewBox="0 0 120 120"><circle class="cc-pulse" cx="60" cy="60" r="52"/><circle class="cc-ring" cx="60" cy="60" r="52"/><path class="cc-chk" d="M36 62 L54 80 L86 42"/></svg>'
-        +'<div class="cc-t">Costos de importación conformados</div>'
+        +'<div class="cc-t">Costos de importación confirmados</div>'
         +'<div class="cc-s">'+(nro?'Embarque #'+nro+' · ':'')+'campos y cálculos bloqueados</div>'
         +'<div class="cc-b">✅ Procesado</div>';
       document.body.appendChild(ov);
@@ -43780,7 +43831,7 @@ body.costos-lock #btn-aplicar-cambios{opacity:.3!important;pointer-events:none!i
       var nro=val('s1_nro_emb');
       if(!nro){ toast('⚠️ Falta el N° de embarque','orange',3000); return; }
       if(!(parseFloat(val('s1_cif'))>0 || parseFloat(val('s1_fob'))>0)){ toast('⚠️ No hay valores para costear','orange',3000); return; }
-      if(!confirm('¿Conformar los costos de importación del embarque #'+nro+'?\n\nSe bloquean todos los campos y cálculos y el embarque queda como PROCESADO.')) return;
+      if(!confirm('¿Confirmar los costos de importación del embarque #'+nro+'?\n\nSe bloquean todos los campos y cálculos y el embarque queda como PROCESADO.')) return;
       window._costosBypass=true;
       try{ if(typeof calc==='function') calc(); if(typeof syncSC3fromSC1==='function') syncSC3fromSC1(); }catch(e){ console.warn(e); }
       setTimeout(function(){
@@ -43797,7 +43848,7 @@ body.costos-lock #btn-aplicar-cambios{opacity:.3!important;pointer-events:none!i
 
     // ── Desbloquear: el primer cambio que entre pasa el embarque a PARCIAL ──
     function desbloquear(){
-      if(!confirm('¿Desbloquear los costos conformados?\n\nAl recibir el primer cambio el embarque pasará a PARCIAL.')) return;
+      if(!confirm('¿Desbloquear los costos confirmados?\n\nAl recibir el primer cambio el embarque pasará a PARCIAL.')) return;
       window._costosConfirmados=null; esperaCambio=true;
       lockUI(false);
       toast('🔓 Desbloqueado — el primer cambio lo pasa a Parcial','blue',3500);
@@ -43823,7 +43874,7 @@ body.costos-lock #btn-aplicar-cambios{opacity:.3!important;pointer-events:none!i
       window._estatusManualLock=true; esperaCambio=false;
       try{ _updateEstatusBadge('procesado'); }catch(e){}
       lockUI(true);
-      toast('🔒 Costos de importación conformados — desbloquea con el botón ✅ Conformado','green',4000);
+      toast('🔒 Costos de importación confirmados — desbloquea con el botón ✅ Costos confirmados','green',4000);
     };
     // ── Formulario nuevo / limpiar ──
     window._costosReset=function(){
