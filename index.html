@@ -43651,8 +43651,8 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
       +'<div style="font-size:11px;opacity:.7;margin-top:4px">Abre directo en la carpeta del mes. Nuevo › Carpeta › pegar el nombre. El enlace se cambia en Configuración › Notificación de embarque (o con 🔗).</div>'
       +(avisoMes()?'<div style="font-size:11px;color:#ffd08a;margin-top:4px">⚠ '+esc(avisoMes())+'</div>':'')
       +'<div style="font-size:12px;font-weight:700;margin:12px 0 4px">3 · Archivo de aviso (dispara el correo)</div>'
-      +'<div id="_ns_dg" draggable="true" title="Arrástralo a la carpeta de SharePoint" style="cursor:grab;display:flex;align-items:center;gap:10px;background:#04252b;border:1px dashed #2de2c9;border-radius:10px;padding:11px 12px;user-select:none"><span style="font-size:22px">📄</span><span style="flex:1;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;word-break:break-all">'+esc(nombreArch)+'</span><span style="font-size:11px;opacity:.75">arrastrar ⇢</span></div>'
-      +'<div style="display:flex;gap:8px;align-items:center;margin-top:6px"><button id="_ns_dl" style="'+S+'">⬇ Descargar</button><span style="font-size:11px;opacity:.7">Arrastra el archivo desde aquí a la carpeta abierta en SharePoint (ponla al lado). Si no lo toma, usa Descargar.</span></div>'
+      +'<div style="display:flex;gap:8px;align-items:center;margin-top:6px"><button id="_ns_dl" style="'+P+'">⬇ Descargar «'+esc(nombreArch)+'»</button></div>'
+      +'<div style="font-size:11px;opacity:.7;margin-top:4px">Al descargar, arrastra el archivo desde la barra de descargas de Chrome (⬇ arriba a la derecha) hasta la carpeta abierta en SharePoint.</div>'
       +'<div style="font-size:11px;opacity:.7;margin-top:4px">Conserva el nombre (empieza con Emb#). La carpeta se llama «Embarque…» para que no dispare nada; solo este .json envía el correo.</div>'
       +'<div class="ns-d" style="margin:14px 0 10px;font-size:13px;opacity:.9">Esperando confirmación<span>.</span><span>.</span><span>.</span></div>'
       +'<div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap"><button id="_ns_no" style="'+S+'">Ahora no</button><button id="_ns_ok" style="'+P+'">✅ Ya lo subí</button></div>'
@@ -43662,8 +43662,7 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
     function kd(e){ if(e.key==='Escape'){ e.preventDefault(); cerrar(); } }
     document.addEventListener('keydown',kd,true);
     function $(id){ return ov.querySelector('#'+id); }
-    var _bu=''; try{ _bu=URL.createObjectURL(new Blob([JSON.stringify(m,null,2)],{type:'application/json'})); }catch(e){}
-    try{ $('_ns_dg').addEventListener('dragstart',function(e){ try{ e.dataTransfer.effectAllowed='copy'; e.dataTransfer.setData('DownloadURL','application/json:'+nombreArch+':'+_bu); }catch(x){} }); }catch(e){}
+    var _bu='';
     $('_ns_cp').onclick=async function(){ var ok=await copiar(carpeta); $('_ns_cp').textContent=ok?'¡Copiado!':'Selecciona y copia'; setTimeout(function(){ try{ $('_ns_cp').textContent='Copiar'; }catch(e){} },1800); };
     $('_ns_ab').onclick=function(){ try{ window.open(urlActual(),'_blank','noopener'); }catch(e){} };
     $('_ns_cf').onclick=function(){ guardarUrl(); };
@@ -43701,7 +43700,9 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
     });
     var deps=Object.keys(por).map(function(d){ return {departamento:d,facturas:Object.keys(por[d].set).length+por[d].sinNum}; })
       .sort(function(a,b){ return b.facturas-a.facturas || (a.departamento<b.departamento?-1:1); });
-    return {merc:merc,deps:deps,total:deps.reduce(function(s,x){ return s+x.facturas; },0)};
+    var _tot=deps.reduce(function(s,x){ return s+x.facturas; },0);
+    deps.forEach(function(x){ x.pct=_tot?Math.round(x.facturas*100/_tot):0; });   // % ya calculado: el flujo solo lo muestra
+    return {merc:merc,deps:deps,total:_tot};
   }
 
   async function emitirManual(m,forzar,silencioso){
