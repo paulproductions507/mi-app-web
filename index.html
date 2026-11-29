@@ -4745,6 +4745,18 @@ var dv=L.getItem('_mxDevice');if(dv!=='phone'&&dv!=='tablet'&&dv!=='desktop')dv=
 <div id="tab-config" class="tab-pane">
 <div class="page">
 
+<div class="card" style="margin-bottom:14px">
+  <div class="card-hd"><div class="dot" style="background:#2de2c9"></div><h3>📨 Notificación de embarque · enlace de SharePoint</h3></div>
+  <div class="card-bd">
+    <div style="font-size:11px;color:var(--muted);margin-bottom:10px">Enlace de la carpeta del mes en SharePoint (la que contiene las carpetas «Embarque …»). Se guarda en la nube: todos los usuarios lo usan al procesar un embarque. Cámbialo cuando empiece un mes nuevo.</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <input id="_cfg_emb_url" type="url" placeholder="https://gphdomain.sharepoint.com/sites/MERCANCIAENTRANSITO/…" onfocus="if(window._embSPRefrescarCfg)_embSPRefrescarCfg()" style="flex:1;min-width:220px;background:var(--bg3,#0d1117);color:var(--text,#e6edf3);border:1px solid var(--border,#30363d);border-radius:8px;padding:9px 10px;font-size:12px">
+      <button type="button" onclick="if(window._embSPGuardarEnlace)_embSPGuardarEnlace()" style="background:#2de2c9;color:#04252b;border:0;border-radius:8px;padding:9px 16px;font-size:12px;font-weight:700;cursor:pointer">Guardar</button>
+    </div>
+    <div id="_cfg_emb_estado" style="font-size:11px;color:var(--muted);margin-top:8px"></div>
+  </div>
+</div>
+
 <!-- ══════════════════════════════════════════════════════
      CONFIGURACIÓN DE PROVEEDORES — País/Ciudad default
      ══════════════════════════════════════════════════════ -->
@@ -43477,9 +43489,9 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
 <script id="emb-sharepoint-notif">
 /* ═══ 📨 Notificación de embarque (index) — MODO MANUAL SharePoint Online (nov-2026)
    Sin carpeta sincronizada de OneDrive. Al PROCESAR el embarque se abre un panel que:
-   1) da el nombre estándar «Emb#NNNNN - N CTNS - CORREDOR (E|Z)» para copiar,
+   1) da el nombre estándar «Embarque NNNNN - N CTNS - CORREDOR (E|Z)» para copiar,
    2) abre SharePoint en el navegador (enlace configurable, se recuerda),
-   3) descarga el archivo de aviso con ESE mismo nombre (lo que dispara el flujo de Power Automate),
+   3) muestra el archivo de aviso (.json) con ESE mismo nombre para ARRASTRARLO a la carpeta (lo que dispara el flujo de Power Automate; solo dispara con el .json),
    4) queda en espera hasta que confirmas «Ya lo subí».
    «Conformar» ya NO interviene aquí: solo bloquea campos. Envuelto en try: si falla, la app sigue igual. ═══ */
 (function(){
@@ -43500,7 +43512,7 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
 
   function nombreCarpeta(m){
     var cor=/SABABA/.test(m.corredor)?'SABABA IMPORTS':(/CIF/.test(m.corredor)?'CIF EXPRESS':String(m.corredor||'CORREDOR').replace(/,?\s*S\.?\s?A\.?$/i,''));
-    return limpia('Emb#'+m.embarque+' - '+m.cantidad+' CTNS - '+cor+(m.tipoProveedor==='Exterior'?' (E)':' (Z)')+(m.tipoCarga==='Suministro'?' (S)':''));
+    return limpia('Embarque '+m.embarque+' - '+m.cantidad+' CTNS - '+cor+(m.tipoProveedor==='Exterior'?' (E)':' (Z)')+(m.tipoCarga==='Suministro'?' (S)':''));
   }
   function claveCorr(x){ return /SABABA/i.test(x||'')?'SABABA':(/CIF/i.test(x||'')?'CIF':String(x||'').toUpperCase()); }
   function diferencias(p,m){
@@ -43514,20 +43526,55 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
   function marcar(nro,m){ try{ var h=hist(); h[nro]={t:Date.now(),cantidad:m&&m.cantidad,corredor:m&&m.corredor,tipoProveedor:m&&m.tipoProveedor}; localStorage.setItem(LS_HIST,JSON.stringify(h)); }catch(e){} }
 
   /* ── Enlace de SharePoint (se pega una vez; uno por mes y uno general) ── */
+  /* Enlace de la carpeta del mes: se guarda en la NUBE (Supabase, tabla simulador_sesiones, fila _CFG_EMB_SP_LINK) para que todos los usuarios lo vean; localStorage solo es copia local */
+  var CFG_NOMBRE='_CFG_EMB_SP_LINK';
   function urls(){ try{ return JSON.parse(localStorage.getItem(LS_URL)||'{}'); }catch(e){ return {}; } }
   function mesKey(d){ return d.getFullYear()+'-'+pad2(d.getMonth()+1); }
-  function urlActual(){ var u=urls(), d=new Date(); return u[mesKey(d)]||u.general||SITE_URL; }
-  function guardarUrl(){
-    var d=new Date(), u=urls(), act=u[mesKey(d)]||u.general||'';
-    var v=window.prompt('Pega el enlace de la carpeta del mes en SharePoint (la de «Mes #'+pad2(d.getMonth()+1)+' - Embarques '+MESES[d.getMonth()]+' '+d.getFullYear()+'»).\nQueda guardado para este mes. Déjalo vacío para volver al sitio general.',act);
-    if(v===null) return false;
-    v=v.trim();
+  function urlAuto(){ var d=new Date(), ruta='/sites/MERCANCIAENTRANSITO/Documentos compartidos/General/EMBARQUES/EMBARQUES - LIQUIDACIONES/EMBARQUES - '+d.getFullYear()+'/Mes #'+pad2(d.getMonth()+1)+' - Embarques '+MESES[d.getMonth()]+' '+d.getFullYear();
+    return 'https://gphdomain.sharepoint.com/sites/MERCANCIAENTRANSITO/Documentos%20compartidos/Forms/AllItems.aspx?id='+encodeURIComponent(ruta); }
+  function cfgLocal(){ var u=urls(); return {url:u.general||'', mes:u.generalMes||''}; }
+  function urlActual(){ return cfgLocal().url||urlAuto(); }   // enlace guardado en configuración > carpeta del mes armada solita
+  function avisoMes(){ var c=cfgLocal(); if(!c.url) return ''; return (c.mes && c.mes!==mesKey(new Date()))?('El enlace guardado es del mes '+c.mes+'. Actualízalo en Configuración › Notificación de embarque.'):''; }
+  function refrescarCfg(){
+    try{
+      var inp=document.getElementById('_cfg_emb_url'), st=document.getElementById('_cfg_emb_estado'); if(!inp) return;
+      var c=cfgLocal(); if(document.activeElement!==inp) inp.value=c.url||'';
+      if(st){ var av=avisoMes(); st.style.color=av?'#ffa657':'var(--muted)'; st.textContent=c.url?(av||('Guardado para '+c.mes+'. Todos los usuarios usan este enlace.')):'Sin enlace guardado: se abre la carpeta del mes armada automáticamente.'; }
+    }catch(e){}
+  }
+  async function nubeCargar(){
+    try{
+      if(!window._sb) return false;
+      var r=await window._sb.from('simulador_sesiones').select('datos').eq('nombre',CFG_NOMBRE).maybeSingle();
+      if(r && !r.error && r.data && r.data.datos){
+        var c=JSON.parse(r.data.datos), u=urls(); u.general=c.url||''; u.generalMes=c.mes||'';
+        localStorage.setItem(LS_URL,JSON.stringify(u)); refrescarCfg(); return true;
+      }
+    }catch(e){ console.warn('embSP nube:',e); }
+    refrescarCfg(); return false;
+  }
+  async function guardarEnlace(v){
+    v=String(v||'').trim();
     if(v && !/^https:\/\//i.test(v)){ toast('El enlace debe empezar con https://','orange',4000); return false; }
-    if(v) u[mesKey(d)]=v; else { delete u[mesKey(d)]; }
-    try{ localStorage.setItem(LS_URL,JSON.stringify(u)); }catch(e){}
-    toast(v?'🔗 Enlace del mes guardado':'🔗 Enlace del mes borrado (se usa el sitio general)','green',3000);
+    var u=urls(); u.general=v; u.generalMes=v?mesKey(new Date()):''; try{ localStorage.setItem(LS_URL,JSON.stringify(u)); }catch(e){}
+    var nube=false;
+    try{
+      if(window._sb){
+        var r=await window._sb.from('simulador_sesiones').upsert({nombre:CFG_NOMBRE,datos:JSON.stringify({url:v,mes:u.generalMes,updated_at:new Date().toISOString()}),updated_at:new Date().toISOString()},{onConflict:'nombre'});
+        nube=!(r&&r.error); if(r&&r.error) console.warn('embSP nube:',r.error.message);
+      }
+    }catch(e){ console.warn('embSP nube:',e); }
+    refrescarCfg();
+    toast(v?(nube?'🔗 Enlace guardado en la nube para todos':'🔗 Enlace guardado solo en este equipo (sin conexión a la nube)'):'🔗 Enlace borrado (se usa la carpeta armada automáticamente)',nube||!v?'green':'orange',4500);
     return true;
   }
+  window._embSPGuardarEnlace=function(){ var i=document.getElementById('_cfg_emb_url'); return guardarEnlace(i?i.value:''); };
+  window._embSPRefrescarCfg=function(){ refrescarCfg(); nubeCargar(); };
+  function guardarUrl(){   // botón 🔗 del panel: mismo guardado en la nube
+    var v=window.prompt('Pega el enlace de la carpeta del mes en SharePoint («Mes #'+pad2(new Date().getMonth()+1)+' - Embarques '+MESES[new Date().getMonth()]+' '+new Date().getFullYear()+'»).\nQueda guardado en la nube para todos los usuarios. Déjalo vacío para volver a la carpeta armada automáticamente.',cfgLocal().url);
+    if(v===null) return false; return guardarEnlace(v);
+  }
+  setTimeout(nubeCargar,2500); setTimeout(nubeCargar,9000);
 
   function copiar(txt){
     return new Promise(function(ok){
@@ -43587,7 +43634,7 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
     var old=document.getElementById('_ns_ov'); if(old) old.remove();
     var _pe=pendGet(); _pe[String(m.embarque)]={t:Date.now(),m:m,carpeta:carpeta,nota:nota||''}; pendSet(_pe);   // queda pendiente hasta confirmar
     setAbierto(true); chip();
-    var d=new Date(), nombreArch=carpeta+'.json';
+    var d=new Date(), nombreArch='Emb#'+String(carpeta).replace(/^(Embarque\s+|Emb#)/i,'')+'.json';   // el .json empieza con Emb# (dispara el flujo); la carpeta se llama «Embarque …» (no dispara)
     var ov=document.createElement('div'); ov.id='_ns_ov';
     ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.62);z-index:2147483000;display:flex;align-items:center;justify-content:center;padding:14px;font-family:system-ui,sans-serif';
     var B='padding:9px 14px;border-radius:9px;cursor:pointer;font-size:13px;font-weight:700;';
@@ -43601,18 +43648,22 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
       +'<button id="_ns_cp" style="'+S+'">Copiar</button></div>'
       +'<div style="font-size:12px;font-weight:700;margin:12px 0 4px">2 · SharePoint</div>'
       +'<div style="display:flex;gap:8px;flex-wrap:wrap"><button id="_ns_ab" style="'+P+'">Abrir SharePoint</button><button id="_ns_cf" style="'+S+'" title="Pegar el enlace de la carpeta del mes para que abra directo ahí">🔗 Enlace</button></div>'
-      +'<div style="font-size:11px;opacity:.7;margin-top:4px">Nuevo › Carpeta › pegar el nombre.</div>'
+      +'<div style="font-size:11px;opacity:.7;margin-top:4px">Abre directo en la carpeta del mes. Nuevo › Carpeta › pegar el nombre. El enlace se cambia en Configuración › Notificación de embarque (o con 🔗).</div>'
+      +(avisoMes()?'<div style="font-size:11px;color:#ffd08a;margin-top:4px">⚠ '+esc(avisoMes())+'</div>':'')
       +'<div style="font-size:12px;font-weight:700;margin:12px 0 4px">3 · Archivo de aviso (dispara el correo)</div>'
-      +'<button id="_ns_dl" style="'+S+'">⬇ Descargar «'+esc(nombreArch)+'»</button>'
-      +'<div style="font-size:11px;opacity:.7;margin-top:4px">Arrástralo dentro de la carpeta que acabas de crear. Debe conservar su nombre. (Si prefieres, crea a mano cualquier archivo con ese mismo nombre: el flujo lee los datos del nombre.)</div>'
+      +'<div id="_ns_dg" draggable="true" title="Arrástralo a la carpeta de SharePoint" style="cursor:grab;display:flex;align-items:center;gap:10px;background:#04252b;border:1px dashed #2de2c9;border-radius:10px;padding:11px 12px;user-select:none"><span style="font-size:22px">📄</span><span style="flex:1;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;word-break:break-all">'+esc(nombreArch)+'</span><span style="font-size:11px;opacity:.75">arrastrar ⇢</span></div>'
+      +'<div style="display:flex;gap:8px;align-items:center;margin-top:6px"><button id="_ns_dl" style="'+S+'">⬇ Descargar</button><span style="font-size:11px;opacity:.7">Arrastra el archivo desde aquí a la carpeta abierta en SharePoint (ponla al lado). Si no lo toma, usa Descargar.</span></div>'
+      +'<div style="font-size:11px;opacity:.7;margin-top:4px">Conserva el nombre (empieza con Emb#). La carpeta se llama «Embarque…» para que no dispare nada; solo este .json envía el correo.</div>'
       +'<div class="ns-d" style="margin:14px 0 10px;font-size:13px;opacity:.9">Esperando confirmación<span>.</span><span>.</span><span>.</span></div>'
       +'<div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap"><button id="_ns_no" style="'+S+'">Ahora no</button><button id="_ns_ok" style="'+P+'">✅ Ya lo subí</button></div>'
       +'</div>';
     document.body.appendChild(ov);
-    function cerrar(){ try{ document.removeEventListener('keydown',kd,true); ov.remove(); }catch(e){} chip(); setAbierto(false); }
+    function cerrar(){ try{ document.removeEventListener('keydown',kd,true); ov.remove(); }catch(e){} try{ if(_bu) URL.revokeObjectURL(_bu); }catch(e){} chip(); setAbierto(false); }
     function kd(e){ if(e.key==='Escape'){ e.preventDefault(); cerrar(); } }
     document.addEventListener('keydown',kd,true);
     function $(id){ return ov.querySelector('#'+id); }
+    var _bu=''; try{ _bu=URL.createObjectURL(new Blob([JSON.stringify(m,null,2)],{type:'application/json'})); }catch(e){}
+    try{ $('_ns_dg').addEventListener('dragstart',function(e){ try{ e.dataTransfer.effectAllowed='copy'; e.dataTransfer.setData('DownloadURL','application/json:'+nombreArch+':'+_bu); }catch(x){} }); }catch(e){}
     $('_ns_cp').onclick=async function(){ var ok=await copiar(carpeta); $('_ns_cp').textContent=ok?'¡Copiado!':'Selecciona y copia'; setTimeout(function(){ try{ $('_ns_cp').textContent='Copiar'; }catch(e){} },1800); };
     $('_ns_ab').onclick=function(){ try{ window.open(urlActual(),'_blank','noopener'); }catch(e){} };
     $('_ns_cf').onclick=function(){ guardarUrl(); };
@@ -43680,7 +43731,7 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
 
   function armar(nro){
     var L=(typeof invLines!=='undefined'&&invLines)?invLines:(window.invLines||[]);
-    var g=agrupar(L,function(l){ return l.dept||l.depto||l.departamento; },function(l){ return l.numFact||l.nfac||l.factura; });
+    var g=agrupar(L,function(l){ return l.dept||l.deptCat||l.depto||l.departamento; },function(l){ return l.numFact||l.nfac||l.nroFact||l.factura; });
     var sab=(typeof compar!=='undefined'&&compar==='sababa');
     var ext=(typeof tipo!=='undefined'&&tipo==='EXT');
     var sumi=g.merc.some(function(l){ return String(l.deptCat||'').toUpperCase().indexOf('SUMI')>=0; }) || /suministro|supply/i.test(val('s1_desc_emb'));
