@@ -366,14 +366,15 @@ button.mini{min-height:36px;padding:4px 12px;font-size:.82rem;border-radius:.4re
   <details class="nombre-tec"><summary class="hint">Ver nombre técnico del archivo</summary>
     <div class="fname"><code id="fname"></code><button class="small" id="copy" type="button">Copiar</button></div>
   </details>
+  <fieldset id="fsFormato"><legend>Formato del archivo a entregar</legend><div class="seg" id="segFormato" role="radiogroup"></div></fieldset>
   <div class="actions" id="acEmitir">
     <button class="primary" id="dir" type="button">Emitir recibo</button>
     <button id="share" type="button" hidden>Compartir…</button>
   </div>
-  <p class="hint" id="hintEmitir">Al emitir se descarga el PDF con el nombre que pide el flujo y se abre la carpeta del mes en SharePoint. Arrastra ahí ese PDF: el flujo envía los correos solo.</p>
+  <p class="hint" id="hintEmitir"></p>
   <div class="espera" id="espera" hidden role="status" aria-live="polite">
-    <div class="esperando"><span class="pulse" aria-hidden="true"><i></i><i></i><i></i></span><b id="esperaTit">Esperando el PDF en la carpeta…</b></div>
-    <p class="hint" style="margin:0 0 6px">Arrastra a SharePoint el PDF que se acaba de descargar (ya viene renombrado): <code id="origName"></code></p>
+    <div class="esperando"><span class="pulse" aria-hidden="true"><i></i><i></i><i></i></span><b id="esperaTit">Esperando el archivo en la carpeta…</b></div>
+    <p class="hint" style="margin:0 0 6px" id="esperaHint"></p>
     <p class="hint" id="autoMsg" style="margin:0 0 10px">Cuando lo arrastres, confirma con el botón.</p>
     <div class="actions">
       <button class="primary" id="subido" type="button">Ya lo arrastré</button>
@@ -381,7 +382,7 @@ button.mini{min-height:36px;padding:4px 12px;font-size:.82rem;border-radius:.4re
       <button id="cancelaEspera" type="button" class="small">Cancelar</button>
     </div>
     <details><summary class="hint">¿No se descargó? Descárgalo otra vez</summary>
-      <div class="actions" style="margin-top:8px"><button id="rebajar" type="button" class="small">Descargar PDF renombrado</button></div>
+      <div class="actions" style="margin-top:8px"><button id="rebajar" type="button" class="small">Descargar archivo renombrado</button></div>
     </details>
   </div>
 </section>
@@ -459,6 +460,8 @@ const TIPOS = [{ v: 'ZL', t: 'Zona Libre' }, { v: 'EXT', t: 'Exterior' }];
 const PDFJS = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
 const PDFJS_WORKER = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 const XLSXJS = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+const JSZIPJS = 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js';
+const FORMATOS = [{ v: 'pdf', t: 'PDF' }, { v: 'xlsx', t: 'Excel' }];
 const SP_HOST = 'https://gphdomain.sharepoint.com';
 const SP_SITE = '/sites/MERCANCIAENTRANSITO';
 const SP_DEFAULT = SP_SITE + '/Documentos compartidos/General/RECIBOS COMPLETADOS';
@@ -527,6 +530,271 @@ if (/^https?:/.test(location.protocol)) {
     }
   }).catch(() => {});
 }
+
+/* ================= Excel del recibo (a partir del PDF) ================= */
+const RG = (() => {
+  const RX_ENC = /producto|referencia|descripci[oó]n|clasificaci[oó]n|\bfob\b|\bpma\b|extensi[oó]n|margen|costo|empaque|cant\b/i;
+  const RX_PAG = /^(p[aá]g(ina)?|page)\.?\s*\d+(\s*(de|of|\/)\s*\d+)?$|^\d+\s*(de|of|\/)\s*\d+$/i;
+  const num = s => {
+    s = String(s).trim();
+    if (/^0\d/.test(s)) return null;                       // códigos con cero a la izquierda se quedan como texto
+    const m = s.match(/^(-?\d{1,3}(?:,\d{3})+|-?\d+)(\.\d+)?(%)?$/);
+    if (!m) return null;
+    const v = parseFloat((m[1] + (m[2] || '')).replace(/,/g, ''));
+    return { v: m[3] ? v / 100 : v, dec: m[2] ? m[2].length - 1 : 0, mil: m[1].includes(','), pct: !!m[3] };
+  };
+
+  /* 1) ítems de pdf.js -> líneas (por página, de arriba abajo) */
+  function lineas(items) {
+    const por = new Map();
+    const push = it => { if (!por.has(it.pg)) por.set(it.pg, []); por.get(it.pg).push(it); };
+    items.forEach(it => {
+      const s = String(it.s); if (!s.trim()) return;
+      if (!/\S\s{2,}\S/.test(s)) return push(it);          // texto rellenado con espacios: se parte en celdas
+      const k = (it.w || 0) / s.length, re = /\S+(?:\s\S+)*/g; let m;
+      while ((m = re.exec(s))) push({ ...it, s: m[0], x: it.x + k * m.index, w: k * m[0].length });
+    });
+    const out = [];
+    [...por.keys()].sort((a, b) => a - b).forEach(pg => {
+      const arr = por.get(pg).sort((a, b) => b.y - a.y || a.x - b.x);
+      let cur = null;
+      arr.forEach(it => {
+        const h = it.h || 8;
+        if (!cur || Math.abs(cur.y - it.y) > Math.max(2, h * 0.45)) { cur = { pg, y: it.y, h, pw: it.pw || 0, cells: [] }; out.push(cur); }
+        cur.cells.push({ s: String(it.s).trim(), x: it.x, x2: it.x + (it.w || 0) });
+      });
+    });
+    out.forEach(l => l.cells.sort((a, b) => a.x - b.x));
+    return out;
+  }
+  const esDato = l => l.cells.length >= 4 && l.cells.filter(c => num(c.s)).length >= 2;
+
+  /* 2) columnas a partir de las filas de datos (sin suponer alineación: izquierda, derecha o centro) */
+  function columnas(datos) {
+    const cs = datos.flatMap(l => l.cells);
+    const T = 1.5, anc = { L: c => c.x, R: c => c.x2, C: c => (c.x + c.x2) / 2 };
+    const cuenta = (k, v) => cs.reduce((n, c) => n + (Math.abs(anc[k](c) - v) <= T ? 1 : 0), 0);
+    cs.forEach(c => {
+      let best = null;
+      for (const k of ['L', 'R', 'C']) { const n = cuenta(k, anc[k](c)); if (!best || n > best.n) best = { k, n }; }
+      c._k = best.k; c._v = anc[best.k](c);
+    });
+    const grupos = [];
+    ['L', 'R', 'C'].forEach(k => {
+      const arr = cs.filter(c => c._k === k).sort((a, b) => a._v - b._v);
+      let g = null;
+      arr.forEach(c => { if (!g || c._v - g.last > T) { g = { cells: [], last: c._v }; grupos.push(g); } g.cells.push(c); g.last = c._v; });
+    });
+    const min = Math.max(2, Math.round(datos.length * 0.3));
+    let cols = grupos.filter(g => g.cells.length >= min).map(g => ({
+      x1: Math.min(...g.cells.map(c => c.x)), x2: Math.max(...g.cells.map(c => c.x2))
+    })).sort((a, b) => a.x1 - b.x1);
+    const fus = [];                                         // une grupos que son la misma columna vista desde otro borde
+    cols.forEach(c => {
+      const p = fus[fus.length - 1];
+      if (p) {
+        const ov = Math.min(p.x2, c.x2) - Math.max(p.x1, c.x1), mn = Math.min(p.x2 - p.x1, c.x2 - c.x1);
+        if (ov > 0.5 * mn) { p.x1 = Math.min(p.x1, c.x1); p.x2 = Math.max(p.x2, c.x2); return; }
+      }
+      fus.push({ ...c });
+    });
+    return fus;
+  }
+  function porSolape(cols, c) {
+    let best = -1, ov = 0;
+    cols.forEach((k, i) => { const o = Math.min(k.x2, c.x2) - Math.max(k.x1, c.x); if (o > ov) { ov = o; best = i; } });
+    if (best >= 0) return best;
+    const mid = (c.x + c.x2) / 2; let d = 1e9;
+    cols.forEach((k, i) => { const dd = Math.abs((k.x1 + k.x2) / 2 - mid); if (dd < d) { d = dd; best = i; } });
+    return best;
+  }
+  function porInicio(cols, c) {
+    let r = 0; cols.forEach((k, i) => { if (k.x1 <= c.x + 2) r = i; }); return r;
+  }
+
+  /* 3) todo el PDF -> filas de una hoja */
+  function construir(items) {
+    let ls = lineas(items);
+    ls.forEach(l => { l.cells = l.cells.filter(c => !RX_PAG.test(c.s)); });     // «Page 1 of 1» no sirve en Excel
+    ls = ls.filter(l => l.cells.length);
+    const datos = ls.filter(esDato);
+    if (!datos.length) return null;
+    const cols = columnas(datos);
+    if (!cols.length) return null;
+    // quita el encabezado que se repite al inicio de cada página
+    const pgs = [...new Set(ls.map(l => l.pg))];
+    const key = l => l.cells.map(c => c.s).join('|').toUpperCase();
+    const vistos = new Set(), keep = [];
+    pgs.forEach((pg, ip) => {
+      const L = ls.filter(l => l.pg === pg), i0 = L.findIndex(esDato), zona = i0 < 0 ? L.length : i0;
+      L.forEach((l, i) => {
+        if (i < zona && ip === 0) { vistos.add(key(l)); keep.push(l); }
+        else if (i < zona && vistos.has(key(l))) return;
+        else keep.push(l);
+      });
+    });
+    ls = keep;
+    const nc = cols.length, vacia = () => Array(nc).fill('');
+    const asignar = (l, modo, filtro) => {
+      const f = { celdas: vacia(), suma: Array(nc).fill(false) };
+      l.cells.forEach(c => {
+        if (filtro && !filtro(c)) return;
+        const j = modo === 'ini' ? porInicio(cols, c) : porSolape(cols, c);
+        f.celdas[j] = f.celdas[j] ? f.celdas[j] + ' ' + c.s : c.s;
+      });
+      return f;
+    };
+    const iDato = ls.findIndex(esDato);
+    const iMain = ls.findIndex((l, i) => i < iDato && /producto/i.test(l.cells.map(c => c.s).join(' ')));
+    const filas = [];
+    const push = (tipo, f, extra) => filas.push({ tipo, centro: false, ...f, ...extra });
+    let desde = iDato;                                       // primera línea que ya no es título ni encabezado
+    if (iMain >= 0) {
+      // el encabezado del ERP viene en capas («Cant» / «Recibida», «Margen» / «Precio x» / «Mayor»): se funden en una sola celda por columna
+      const cerca = (p, q) => p.pg === q.pg && Math.abs(p.y - q.y) <= 1.3 * Math.max(p.h, q.h);
+      let a = iMain, b = iMain;
+      while (a > 0 && cerca(ls[a - 1], ls[a])) a--;
+      while (b + 1 < iDato && cerca(ls[b], ls[b + 1])) b++;
+      const grupo = l => l !== ls[iMain] && l.cells.some(c => /^COSTO$/i.test(c.s));
+      for (let i = 0; i < a; i++) {
+        const l = ls[i];
+        let centro = false;
+        if (l.cells.length === 1 && l.pw) { const c = l.cells[0]; centro = Math.abs((c.x + c.x2) / 2 - l.pw / 2) < l.pw * 0.12; }
+        const f = asignar(l, 'ini');
+        if (centro) { f.celdas = vacia(); f.celdas[0] = l.cells[0].s; }          // fila centrada y combinada: el texto va en la primera celda
+        push('titulo', f, { centro });
+      }
+      for (let i = a; i <= b; i++) if (grupo(ls[i])) push('enc', asignar(ls[i], 'sol'));
+      const m = { celdas: vacia(), suma: Array(nc).fill(false) };
+      for (let i = a; i <= b; i++) if (!grupo(ls[i])) {
+        const f = asignar(ls[i], 'sol');
+        f.celdas.forEach((v, j) => { if (v) m.celdas[j] = m.celdas[j] ? m.celdas[j] + ' ' + v : v; });
+      }
+      push('enc', m);
+      for (let i = b + 1; i < iDato; i++) push('otro', asignar(ls[i], 'ini'));
+    } else {
+      for (let i = 0; i < iDato; i++) push('titulo', asignar(ls[i], 'ini'));
+    }
+    const sumas = Array(nc).fill(0);
+    for (let i = iDato; i < ls.length; i++) {
+      const l = ls[i];
+      if (esDato(l)) {
+        const f = asignar(l, 'sol'); push('dato', f);
+        f.celdas.forEach((v, j) => { const n = num(v); if (n && !n.pct) sumas[j] += n.v; });
+      } else {
+        // totales: el texto va donde empieza; un número que es la suma de una columna se coloca debajo de esa columna
+        const f = { celdas: vacia(), suma: Array(nc).fill(false) };
+        l.cells.forEach(c => {
+          const n = num(c.s); let j = -1;
+          if (n && !n.pct && n.v > 0) {                     // ¿es el total de alguna columna? (puede diferir unos centavos por redondeo)
+            let k = -1, d = 1e9; sumas.forEach((s, q) => { const x = Math.abs(s - n.v); if (s > 0 && x < d) { d = x; k = q; } });
+            if (k >= 0 && !f.celdas[k] && d <= Math.max(0.005, n.v * 0.001)) { j = k; f.suma[k] = d < 0.005; }   // exacto: fórmula SUM; si no, queda el valor del PDF
+          }
+          if (j < 0) j = n ? porSolape(cols, c) : porInicio(cols, c);
+          f.celdas[j] = f.celdas[j] ? f.celdas[j] + ' ' + c.s : c.s;
+        });
+        push(/total/i.test(l.cells[0].s) ? 'total' : 'otro', f);
+      }
+    }
+    // quita columnas totalmente vacías (en título no cuentan: ahí el texto desborda a la derecha)
+    const usada = cols.map((_, j) => filas.some(f => f.tipo !== 'titulo' && f.celdas[j] !== ''));
+    const idx = usada.map((u, j) => u ? j : -1).filter(j => j >= 0);
+    const mapa = new Map(idx.map((j, n) => [j, n]));
+    filas.forEach(f => {
+      const nuevo = Array(idx.length).fill(''), ns = Array(idx.length).fill(false);
+      f.celdas.forEach((v, j) => {
+        if (v === '') return;
+        let t = mapa.get(j); if (t == null) { t = idx.findIndex(k => k >= j); if (t < 0) t = idx.length - 1; }
+        nuevo[t] = nuevo[t] ? nuevo[t] + ' ' + v : v; if (f.suma[j]) ns[t] = true;
+      });
+      f.celdas = nuevo; f.suma = ns;
+    });
+    return { filas, ncols: idx.length };
+  }
+
+  /* 4) filas -> .xlsx (OOXML escrito a mano con JSZip: no depende de otra librería) */
+  const esc = s => String(s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const colL = n => { let s = ''; n++; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; };
+
+  async function xlsx(grid, hoja, JSZipC, tipo) {
+    const fm = new Map(), fmts = [];
+    const fmtId = (dec, mil, pct) => {
+      if (pct) { const k = 'p' + dec; if (!fm.has(k)) { fm.set(k, 164 + fmts.length); fmts.push(dec ? '0.' + '0'.repeat(dec) + '%' : '0%'); } return fm.get(k); }
+      if (!dec && !mil) return 1;                           // 0
+      const k = dec + (mil ? 't' : 'n');
+      if (!fm.has(k)) { fm.set(k, 164 + fmts.length); fmts.push((mil ? '#,##0' : '0') + (dec ? '.' + '0'.repeat(dec) : '')); }
+      return fm.get(k);
+    };
+    const xfs = [], xm = new Map();
+    const xf = (font, fill, border, nf, h, wrap) => {
+      const k = [font, fill, border, nf, h, wrap].join();
+      if (!xm.has(k)) { xm.set(k, xfs.length); xfs.push({ font, fill, border, nf, h, wrap }); }
+      return xm.get(k);
+    };
+    xf(0, 0, 0, 0, '', 0);
+    const { filas, ncols } = grid;
+    const ancho = Array(ncols).fill(6);
+    filas.forEach(f => {
+      if (f.tipo === 'titulo') return;
+      f.celdas.forEach((v, j) => {
+        v = String(v); if (!v) return;
+        if (f.tipo === 'enc') { const w = Math.max(...v.split(/\s+/).map(p => p.length)); ancho[j] = Math.max(ancho[j], Math.min(30, w * 1.15 + 3)); }
+        else if (f.tipo === 'dato' || num(v)) ancho[j] = Math.max(ancho[j], Math.min(60, v.length * 1.08 + 2.5));
+      });
+    });
+    const lineasEnc = f => Math.max(1, ...f.celdas.map((v, j) => {
+      let n = 1, cur = 0; String(v).split(/\s+/).filter(Boolean).forEach(p => { if (cur && cur + 1 + p.length > ancho[j] - 2) { n++; cur = p.length; } else cur += (cur ? 1 : 0) + p.length; });
+      return n; }));
+    const r1 = filas.findIndex(f => f.tipo === 'dato') + 1, r2 = filas.length - [...filas].reverse().findIndex(f => f.tipo === 'dato');
+    let rows = '', merges = [], ultEnc = 0, primEnc = 0;
+    filas.forEach((f, i) => {
+      const r = i + 1; if (f.tipo === 'enc') { if (!primEnc) primEnc = r; ultEnc = r; }
+      let cs = '';
+      f.celdas.forEach((v, j) => {
+        if (v === '' && f.tipo !== 'enc') return;
+        const ref = colL(j) + r;
+        let s;
+        if (f.tipo === 'enc') { s = xf(4, 2, 2, 0, 'center', 1); cs += `<c r="${ref}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${esc(v)}</t></is></c>`; return; }
+        if (f.tipo === 'titulo') {
+          s = xf(f.centro ? (i === 0 ? 2 : 3) : 1, 0, 0, 0, f.centro ? 'center' : '', 0);
+          cs += `<c r="${ref}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${esc(v)}</t></is></c>`; return;
+        }
+        const n = num(v), b = f.tipo === 'total' ? 1 : 0, fill = f.tipo === 'total' ? 3 : 0;
+        if (n && f.suma && f.suma[j] && r1 > 0) { s = xf(1, 3, 1, fmtId(n.dec, n.mil, n.pct), 'right', 0); cs += `<c r="${ref}" s="${s}"><f>SUM(${colL(j)}${r1}:${colL(j)}${r2})</f><v>${n.v}</v></c>`; }
+        else if (n) { const cod = !n.dec && !n.mil && !n.pct && String(v).trim().length >= 6; s = xf(b, fill, 1, fmtId(n.dec, n.mil, n.pct), cod ? 'left' : 'right', 0); cs += `<c r="${ref}" s="${s}"><v>${n.v}</v></c>`; }
+        else { s = xf(b, fill, 1, 0, 'left', 0); cs += `<c r="${ref}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${esc(v)}</t></is></c>`; }
+      });
+      if (f.tipo === 'titulo' && f.centro && ncols > 1) merges.push(`A${r}:${colL(ncols - 1)}${r}`);
+      rows += `<row r="${r}"${f.tipo === 'enc' ? ` ht="${Math.max(18, 13.5 * lineasEnc(f) + 6)}" customHeight="1"` : ''}>${cs}</row>`;
+    });
+    const fmtXml = fmts.length ? `<numFmts count="${fmts.length}">${fmts.map((c, i) => `<numFmt numFmtId="${164 + i}" formatCode="${esc(c)}"/>`).join('')}</numFmts>` : '';
+    const fnt = (b, sz, col) => `<font>${b ? '<b/>' : ''}<sz val="${sz}"/><color rgb="${col}"/><name val="Calibri"/><family val="2"/></font>`;
+    const brd = c => `<border><left style="thin"><color rgb="${c}"/></left><right style="thin"><color rgb="${c}"/></right><top style="thin"><color rgb="${c}"/></top><bottom style="thin"><color rgb="${c}"/></bottom><diagonal/></border>`;
+    const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${fmtXml}` +
+      `<fonts count="5">${fnt(0, 10, 'FF1E293B')}${fnt(1, 10, 'FF1E293B')}${fnt(1, 14, 'FF0F172A')}${fnt(1, 12, 'FF0F172A')}${fnt(1, 10, 'FFFFFFFF')}</fonts>` +
+      `<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0C4352"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/><bgColor indexed="64"/></patternFill></fill></fills>` +
+      `<borders count="3"><border><left/><right/><top/><bottom/><diagonal/></border>${brd('FFCBD5E1')}${brd('FF1B5E70')}</borders>` +
+      `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
+      `<cellXfs count="${xfs.length}">${xfs.map(x => `<xf numFmtId="${x.nf}" fontId="${x.font}" fillId="${x.fill}" borderId="${x.border}" xfId="0" applyFont="1" applyFill="1" applyBorder="1"${x.nf ? ' applyNumberFormat="1"' : ''}${x.h || x.wrap ? ` applyAlignment="1"><alignment${x.h ? ` horizontal="${x.h}"` : ''} vertical="center"${x.wrap ? ' wrapText="1"' : ''}/></xf>` : '/>'}`).join('')}</cellXfs>` +
+      `<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+    const nombre = esc(String(hoja).replace(/[\\\/?*\[\]:]/g, ' ').slice(0, 31) || 'Recibo');
+    const pane = ultEnc ? `<sheetViews><sheetView workbookViewId="0"><pane ySplit="${ultEnc}" topLeftCell="A${ultEnc + 1}" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>` : '<sheetViews><sheetView workbookViewId="0"/></sheetViews>';
+    const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:${colL(Math.max(ncols - 1, 0))}${filas.length}"/>${pane}<sheetFormatPr defaultRowHeight="15"/>` +
+      `<cols>${ancho.map((w, j) => `<col min="${j + 1}" max="${j + 1}" width="${w.toFixed(1)}" customWidth="1"/>`).join('')}</cols><sheetData>${rows}</sheetData>` +
+      (merges.length ? `<mergeCells count="${merges.length}">${merges.map(m => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : '') +
+      `<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup paperSize="1" orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>`;
+    const dn = ultEnc ? `<definedNames><definedName name="_xlnm.Print_Titles" localSheetId="0">'${nombre}'!$${primEnc}:$${ultEnc}</definedName></definedNames>` : '';
+    const z = new JSZipC();
+    z.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>');
+    z.file('_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>');
+    z.file('xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><bookViews><workbookView/></bookViews><sheets><sheet name="${nombre}" sheetId="1" r:id="rId1"/></sheets>${dn}</workbook>`);
+    z.file('xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>');
+    z.file('xl/styles.xml', styles);
+    z.file('xl/worksheets/sheet1.xml', sheet);
+    return z.generateAsync({ type: tipo || 'blob', compression: 'DEFLATE', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  }
+  return { construir, xlsx, lineas, num };
+})();
 
 /* ================= Lectura del PDF ================= */
 function detectDepto(items, depts) {
@@ -635,15 +903,36 @@ async function extraerItems(file) {
   return out;
 }
 
+/* Todas las páginas con posición y tamaño de cada texto: base para generar el Excel idéntico al PDF */
+async function extraerPosiciones(file) {
+  if (!window.pdfjsLib) await loadScript(PDFJS);
+  pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER;
+  const doc = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise, out = [];
+  for (let p = 1; p <= doc.numPages; p++) {
+    const pg = await doc.getPage(p), pw = pg.getViewport({ scale: 1 }).width, tc = await pg.getTextContent();
+    for (const it of tc.items) if (it.str && it.str.trim())
+      out.push({ s: it.str, x: it.transform[4], y: it.transform[5], w: it.width || 0, h: it.height || Math.hypot(it.transform[2], it.transform[3]) || 8, pg: p, pw });
+  }
+  return out;
+}
+async function excelDelPdf() {
+  if (!state.posFile || state.posFile !== state.file) { state.pos = await extraerPosiciones(state.file); state.posFile = state.file; }
+  const grid = RG.construir(state.pos);
+  if (!grid) throw new Error('no reconocí la tabla de productos en el PDF');
+  if (!window.JSZip) await loadScript(JSZIPJS);
+  return RG.xlsx(grid, 'Recibo ' + state.recibo, window.JSZip, 'blob');
+}
+const MIME_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
 /* ================= Nombre del archivo ================= */
 const limpiar = s => String(s || '').replace(/~/g, '-').replace(/[\\\/:*?"<>|#%\u0000-\u001f]/g, '-')
   .replace(/\s+/g, ' ').replace(/\s*-\s*-\s*/g, '-').trim();
 const state = { file: null, recibo: '', codigo: '', proveedor: '', depto: '', bodega: store.get('bodega', 'CDF'),
-  tipo: store.get('tipo', 'ZL'), comp: true, asis: true, clasif: '', avisos: [], reenvio: false };
+  tipo: store.get('tipo', 'ZL'), formato: store.get('formato', 'pdf') === 'xlsx' ? 'xlsx' : 'pdf', comp: true, asis: true, clasif: '', avisos: [], reenvio: false };
 function buildName(s = state) {
   const partes = ['RECIBO ' + s.recibo, limpiar(s.proveedor), limpiar(s.depto), s.bodega, s.tipo, s.comp ? 'SI' : 'NO', s.asis ? 'SI' : 'NO'];
   if (s.reenvio) partes.push(s.reenvioTag || 'REENVIO');   // el flujo salta la regla de duplicados solo con esta marca; la fecha-hora hace único cada reenvío
-  return partes.join(' ~ ') + '.pdf';
+  return partes.join(' ~ ') + (s.formato === 'xlsx' ? '.xlsx' : '.pdf');
 }
 function listo(s = state) { return /^\d{4,8}$/.test(s.recibo) && !!limpiar(s.proveedor) && !!s.depto; }
 
@@ -721,6 +1010,12 @@ function refresh() {
   if (ok) [...$('#chips').children].forEach((c, i) => $('span', c).textContent = [state.recibo, limpiar(state.proveedor), state.depto.trim(), bod, tip, state.comp ? 'sí' : 'no', state.asis ? 'sí' : 'no'][i]);
   $('#warns').innerHTML = ''; avisos().forEach(([c, t]) => { const d = document.createElement('div'); d.className = 'warn ' + c; d.textContent = t; $('#warns').appendChild(d); });
   $('#sp').href = carpetaURL();
+  const xl = state.formato === 'xlsx', fmt = xl ? 'Excel' : 'PDF';
+  $('#fsFormato').hidden = !!state.pendiente;
+  $('#hintEmitir').textContent = 'Al emitir se descarga el ' + fmt + ' con el nombre que pide el flujo' + (xl ? ' (mismo formato del PDF, listo para que el comprador lo edite)' : '') + ' y se abre la carpeta del mes en SharePoint. Arrastra ahí ese archivo: el flujo envía los correos solo.';
+  $('#esperaTit').textContent = 'Esperando el ' + fmt + ' en la carpeta…';
+  $('#esperaHint').innerHTML = 'Arrastra a SharePoint el ' + fmt + ' que se acaba de descargar (ya viene renombrado): <code id="origName"></code>';
+  $('#origName').textContent = state.emitidoNombre || buildName();
   pintarProceso(); pintarPasos();
 }
 /* ---- Actividad: en proceso · emitidos hoy · historial ---- */
@@ -733,7 +1028,7 @@ const diaDe = ts => {
 };
 const horaDe = ts => new Date(ts).toLocaleTimeString('es-PA', { hour: '2-digit', minute: '2-digit' });
 function partesNombre(n) {
-  const p = String(n).replace(/\.pdf$/i, '').split(' ~ ');
+  const p = String(n).replace(/\.(pdf|xlsx)$/i, '').split(' ~ ');
   return { recibo: (p[0] || '').replace(/^RECIBO\s*/i, ''), prov: p[1] || '', depto: p[2] || '', bodega: p[3] || '', tipo: p[4] || '' };
 }
 function el(tag, cls, txt) { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; }
@@ -752,7 +1047,7 @@ function pintarProceso() {
   $('#nProceso').textContent = activo ? 1 : 0;
   if (!activo) { box.appendChild(el('p', 'empty', 'No hay ningún recibo en proceso. Sube un PDF para empezar.')); return; }
   const ok = listo(), c = el('div', 'proc'), top = el('div', 'proc-top');
-  top.append(el('b', '', 'Recibo ' + (state.recibo || 'sin número')), el('span', 'st ' + (ok && !state.pendiente ? 'ok' : 'wip'), !ok ? 'Faltan datos' : state.pendiente ? 'Falta arrastrar el PDF' : 'Listo para emitir'));
+  top.append(el('b', '', 'Recibo ' + (state.recibo || 'sin número')), el('span', 'st ' + (ok && !state.pendiente ? 'ok' : 'wip'), !ok ? 'Faltan datos' : state.pendiente ? 'Falta arrastrar el archivo' : 'Listo para emitir'));
   c.append(top, el('span', 'row-t', limpiar(state.proveedor) || 'Proveedor sin confirmar'), el('span', 'row-m', state.file.name));
   if (!ok) {
     const f = []; if (!/^\d{4,8}$/.test(state.recibo)) f.push('n.º de recibo'); if (!limpiar(state.proveedor)) f.push('proveedor'); if (!state.depto) f.push('departamento');
@@ -821,7 +1116,7 @@ async function buscarPrevio(h) {
     try {
       const pref = 'RECIBO ' + state.recibo + ' ~';
       for await (const [n, fh] of h.entries()) {
-        if (fh.kind === 'file' && norm(n).startsWith(pref) && /\.pdf$/i.test(n)) {
+        if (fh.kind === 'file' && norm(n).startsWith(pref) && /\.(pdf|xlsx)$/i.test(n)) {
           const f = await fh.getFile();
           if (f.size < 1024) { try { await h.removeEntry(n); } catch (e) {} continue; }   // archivo vacío/incompleto de un intento fallido: se descarta
           out.push({ ts: f.lastModified, quien: 'ya hay un archivo de este recibo en la carpeta' });
@@ -851,18 +1146,20 @@ async function confirmarDuplicado(h) {
   }
   return ok;
 }
-const archivoFinal = () => new File([state.file], buildName(), { type: 'application/pdf' });
+const archivoFinal = async () => state.formato === 'xlsx'
+  ? new File([await excelDelPdf()], buildName(), { type: MIME_XLSX })
+  : new File([state.file], buildName(), { type: 'application/pdf' });
 
 /* ================= Acciones de entrega ================= */
-function bajarArchivo() {
-  const f = archivoFinal(), url = URL.createObjectURL(f), a = document.createElement('a');
+async function bajarArchivo() {
+  const f = await archivoFinal(), url = URL.createObjectURL(f), a = document.createElement('a');
   a.href = url; a.download = f.name; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 $('#copy').onclick = () => copiar(buildName());
 $('#share').onclick = async () => {
   if (!(await confirmarDuplicado(null))) return;
-  try { await navigator.share({ files: [archivoFinal()], title: buildName() }); guardarHist(); }
+  try { await navigator.share({ files: [await archivoFinal()], title: buildName() }); guardarHist(); }
   catch (e) { if (e.name !== 'AbortError') dialog({ tipo: 'err', titulo: 'No se pudo compartir', texto: 'Vuelve a intentar.' }); }
 };
 let enviando = false;
@@ -884,7 +1181,7 @@ $('#desvincBtn').onclick = async () => { try { await idb('readwrite', st => st.d
 async function buscarRecibo(dir, num, depth = 0, out = []) {
   const re = new RegExp('^RECIBO\\s*0*' + num + '(\\D|$)'), hoy = new Date();
   for await (const [n, fh] of dir.entries()) {
-    if (fh.kind === 'file') { if (/\.pdf$/i.test(n) && re.test(norm(n))) { try { const f = await fh.getFile(); out.push([n, f.size]); } catch (e) {} } }
+    if (fh.kind === 'file') { if (/\.(pdf|xlsx)$/i.test(n) && re.test(norm(n))) { try { const f = await fh.getFile(); out.push([n, f.size]); } catch (e) {} } }
     else if (depth < 3 && (n === String(hoy.getFullYear()) || norm(n) === norm(MESES[hoy.getMonth()]))) await buscarRecibo(fh, num, depth + 1, out);
   }
   return out;
@@ -892,12 +1189,12 @@ async function buscarRecibo(dir, num, depth = 0, out = []) {
 async function iniciarVigilancia() {
   detenerVigilancia(); snap = new Map(); vistos = new Map();
   const msg = $('#autoMsg');
-  if (!dirH) { msg.textContent = 'Arrastra el PDF descargado a SharePoint y confirma con el botón.'; return; }
+  if (!dirH) { msg.textContent = 'Arrastra el archivo descargado a SharePoint y confirma con el botón.'; return; }
   try {
     if ((await dirH.queryPermission({ mode: 'readwrite' })) !== 'granted' && (await dirH.requestPermission({ mode: 'readwrite' })) !== 'granted') { msg.textContent = 'Sin permiso sobre la carpeta vinculada. Vuelve a emitir y acepta el permiso.'; return; }
     (await buscarRecibo(dirH, state.recibo)).forEach(([n, z]) => snap.set(n, z));
   } catch (e) { msg.textContent = 'No pude leer la carpeta vinculada (' + e.message + '). Confirma tú con el botón cuando lo arrastres.'; return; }
-  msg.textContent = 'Vigilando la carpeta: se confirma solo cuando el PDF aparezca (o confirma tú con el botón).';
+  msg.textContent = 'Vigilando la carpeta: se confirma solo cuando el archivo aparezca (o confirma tú con el botón).';
   vigilando = setInterval(async () => {
     if (!state.pendiente) return detenerVigilancia();
     try {
@@ -915,19 +1212,21 @@ $('#dir').onclick = async () => {
   enviando = true;
   try {
     if (!(await confirmarDuplicado(null))) return;
-    bajarArchivo();                                  // descarga el PDF con el nombre del flujo (guárdalo en tu carpeta de siempre)
+    try { $('#dir').textContent = state.formato === 'xlsx' ? 'Preparando el Excel…' : 'Emitir recibo'; await bajarArchivo(); }   // descarga el archivo (PDF o Excel) con el nombre del flujo
+    catch (e) { dialog({ tipo: 'err', titulo: 'No se pudo preparar el Excel', texto: 'Detalle: ' + e.message + '. Puedes emitirlo en PDF mientras tanto.' }); return; }
+    finally { $('#dir').textContent = 'Emitir recibo'; }
     setTimeout(() => window.open(carpetaURL(), '_blank'), 400);   // carpeta del mes en SharePoint (web): ahí se arrastra ese PDF
-    state.pendiente = true; $('#origName').textContent = buildName(); guardarHist(true); veA($('#espera'));
+    state.pendiente = true; guardarHist(true); veA($('#espera'));
     iniciarVigilancia();
   } finally { enviando = false; }
 };
-$('#rebajar').onclick = () => { if (listo()) { bajarArchivo(); toast('PDF renombrado descargado'); } };
+$('#rebajar').onclick = async () => { if (!listo()) return; try { await bajarArchivo(); toast('Archivo renombrado descargado'); } catch (e) { dialog({ tipo: 'err', titulo: 'No se pudo preparar el archivo', texto: e.message }); } };
 function confirmarSubido(auto) {
   detenerVigilancia();
   const h = store.get('hist', []), x = h.find(y => y.nombre === state.emitidoNombre);
   if (x) { x.pend = false; store.set('hist', h); }
   state.pendiente = false; state.subido = true; pintarRecientes(); refresh();
-  dialog({ tipo: 'ok', titulo: auto ? 'PDF confirmado' : 'Recibo emitido', texto: auto ? 'El PDF ya está en la carpeta. El flujo envía los correos solo.' : 'El flujo envía los correos solo cuando detecta el archivo en la carpeta.', auto: 3800 });
+  dialog({ tipo: 'ok', titulo: auto ? 'Archivo confirmado' : 'Recibo emitido', texto: auto ? 'El archivo ya está en la carpeta. El flujo envía los correos solo.' : 'El flujo envía los correos solo cuando detecta el archivo en la carpeta.', auto: 3800 });
   setTimeout(nuevo, 400);
 }
 $('#subido').onclick = () => confirmarSubido(false);
@@ -987,6 +1286,8 @@ $('#asis').onchange = e => { state.asis = e.target.checked; refresh(); };
 seg($('#segBodega'), 'bodega', BODEGAS, state.bodega); seg($('#segTipo'), 'tipo', TIPOS, state.tipo);
 $('#segBodega').onchange = e => { state.bodega = e.target.value; store.set('bodega', state.bodega); refresh(); };
 $('#segTipo').onchange = e => { state.tipo = e.target.value; store.set('tipo', state.tipo); refresh(); };
+seg($('#segFormato'), 'formato', FORMATOS, state.formato);
+$('#segFormato').onchange = e => { state.formato = e.target.value === 'xlsx' ? 'xlsx' : 'pdf'; store.set('formato', state.formato); refresh(); };
 
 /* ================= Ajustes ================= */
 $('#spPath').value = store.get('spPath', SP_DEFAULT);
