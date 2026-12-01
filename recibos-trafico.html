@@ -621,19 +621,18 @@ const RG = (() => {
     if (!datos.length) return null;
     const cols = columnas(datos);
     if (!cols.length) return null;
-    // quita el encabezado que se repite al inicio de cada página
+    // el encabezado y el pie que el ERP repite en cada página salen una sola vez (cabecera arriba, pie al final)
     const pgs = [...new Set(ls.map(l => l.pg))];
     const key = l => l.cells.map(c => c.s).join('|').toUpperCase();
-    const vistos = new Set(), keep = [];
-    pgs.forEach((pg, ip) => {
-      const L = ls.filter(l => l.pg === pg), i0 = L.findIndex(esDato), zona = i0 < 0 ? L.length : i0;
-      L.forEach((l, i) => {
-        if (i < zona && ip === 0) { vistos.add(key(l)); keep.push(l); }
-        else if (i < zona && vistos.has(key(l))) return;
-        else keep.push(l);
-      });
-    });
-    ls = keep;
+    const L1 = ls.filter(l => l.pg === pgs[0]), z1 = L1.findIndex(esDato);
+    const ys1 = (z1 < 0 ? L1 : L1.slice(0, z1)).map(l => l.y);
+    ls = ls.filter(l => l.pg === pgs[0] || esDato(l) || /total/i.test(l.cells[0].s) || !ys1.some(y => Math.abs(y - l.y) <= 1.6));
+    if (pgs.length > 1) {
+      const porKey = new Map();
+      ls.filter(l => !esDato(l)).forEach(l => { const k = key(l); if (!porKey.has(k)) porKey.set(k, new Set()); porKey.get(k).add(l.pg); });
+      const pie = new Set([...porKey].filter(([k, s]) => s.size === pgs.length && !/total/i.test(k)).map(([k]) => k));
+      ls = ls.filter(l => esDato(l) || !pie.has(key(l)) || l.pg === pgs[pgs.length - 1]);
+    }
     const nc = cols.length, vacia = () => Array(nc).fill('');
     const asignar = (l, modo, filtro) => {
       const f = { celdas: vacia(), suma: Array(nc).fill(false) };
@@ -647,7 +646,7 @@ const RG = (() => {
     const iDato = ls.findIndex(esDato);
     const iMain = ls.findIndex((l, i) => i < iDato && /producto/i.test(l.cells.map(c => c.s).join(' ')));
     const filas = [];
-    const push = (tipo, f, extra) => filas.push({ tipo, centro: false, ...f, ...extra });
+    const push = (tipo, f, extra) => filas.push({ tipo, merge: null, ...f, ...extra });
     let desde = iDato;                                       // primera línea que ya no es título ni encabezado
     if (iMain >= 0) {
       // el encabezado del ERP viene en capas («Cant» / «Recibida», «Margen» / «Precio x» / «Mayor»): se funden en una sola celda por columna
@@ -657,12 +656,15 @@ const RG = (() => {
       while (b + 1 < iDato && cerca(ls[b], ls[b + 1])) b++;
       const grupo = l => l !== ls[iMain] && l.cells.some(c => /^COSTO$/i.test(c.s));
       for (let i = 0; i < a; i++) {
-        const l = ls[i];
-        let centro = false;
-        if (l.cells.length === 1 && l.pw) { const c = l.cells[0]; centro = Math.abs((c.x + c.x2) / 2 - l.pw / 2) < l.pw * 0.12; }
-        const f = asignar(l, 'ini');
-        if (centro) { f.celdas = vacia(); f.celdas[0] = l.cells[0].s; }          // fila centrada y combinada: el texto va en la primera celda
-        push('titulo', f, { centro });
+        const l = ls[i], f = asignar(l, 'ini');
+        const k = l.pw ? l.cells.findIndex(c => c.s.length > 8 && Math.abs((c.x + c.x2) / 2 - l.pw / 2) < l.pw * 0.12) : -1;
+        let merge = null;
+        if (k >= 0) {
+          const c = l.cells[k];
+          if (l.cells.length === 1) { f.celdas = vacia(); f.celdas[0] = c.s; merge = { j1: 0, j2: nc - 1 }; }
+          else { const j1 = porInicio(cols, c); let j2 = j1; cols.forEach((q, j) => { if (q.x1 <= c.x2 - 2) j2 = j; }); if (j2 > j1) merge = { j1, j2 }; }
+        }
+        push('titulo', f, { merge });
       }
       for (let i = a; i <= b; i++) if (grupo(ls[i])) push('enc', asignar(ls[i], 'sol'));
       const m = { celdas: vacia(), suma: Array(nc).fill(false) };
@@ -708,6 +710,11 @@ const RG = (() => {
         nuevo[t] = nuevo[t] ? nuevo[t] + ' ' + v : v; if (f.suma[j]) ns[t] = true;
       });
       f.celdas = nuevo; f.suma = ns;
+      if (f.merge) {
+        const m1 = idx.findIndex(k => k >= f.merge.j1), m2 = idx.map((k, n) => k <= f.merge.j2 ? n : -1).filter(n => n >= 0).pop();
+        f.merge = m1 >= 0 && m2 != null && m2 > m1 ? { j1: m1, j2: m2 } : null;
+        if (f.merge && f.celdas[f.merge.j1] === '') f.celdas[f.merge.j1] = f.celdas.find(v => v) || '';
+      }
     });
     return { filas, ncols: idx.length };
   }
@@ -747,25 +754,35 @@ const RG = (() => {
       return n; }));
     const r1 = filas.findIndex(f => f.tipo === 'dato') + 1, r2 = filas.length - [...filas].reverse().findIndex(f => f.tipo === 'dato');
     let rows = '', merges = [], ultEnc = 0, primEnc = 0;
+    const iUltTit = filas.reduce((q, f, i) => f.tipo === 'titulo' ? i : q, -1);
+    let grande = true;
     filas.forEach((f, i) => {
       const r = i + 1; if (f.tipo === 'enc') { if (!primEnc) primEnc = r; ultEnc = r; }
-      let cs = '';
+      let cs = '', ht = 0;
+      const solo = f.celdas.filter(v => v !== '');
       f.celdas.forEach((v, j) => {
         if (v === '' && f.tipo !== 'enc') return;
-        const ref = colL(j) + r;
+        const ref = colL(j) + r, tx = t => `<c r="${ref}" s="${t}" t="inlineStr"><is><t xml:space="preserve">${esc(v)}</t></is></c>`;
         let s;
-        if (f.tipo === 'enc') { s = xf(4, 2, 2, 0, 'center', 1); cs += `<c r="${ref}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${esc(v)}</t></is></c>`; return; }
+        if (f.tipo === 'enc') { s = xf(4, 2, 2, 0, 'center', 1); cs += tx(s); return; }
         if (f.tipo === 'titulo') {
-          s = xf(f.centro ? (i === 0 ? 2 : 3) : 1, 0, 0, 0, f.centro ? 'center' : '', 0);
-          cs += `<c r="${ref}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${esc(v)}</t></is></c>`; return;
+          const cen = f.merge && j === f.merge.j1;
+          s = xf(cen ? (grande ? 2 : 3) : 1, 0, 0, 0, cen ? 'center' : 'left', 0); cs += tx(s); if (cen) { ht = grande ? 24 : 0; grande = false; } return;
         }
         const n = num(v), b = f.tipo === 'total' ? 1 : 0, fill = f.tipo === 'total' ? 3 : 0;
+        if (f.tipo === 'otro') {                      // conteo suelto (p. ej. «34 ítems»): centrado; pie de reporte: texto normal
+          s = xf(0, 0, 0, n ? fmtId(n.dec, n.mil, n.pct) : 0, n ? 'center' : 'left', 0);
+          cs += n ? `<c r="${ref}" s="${s}"><v>${n.v}</v></c>` : tx(s); ht = n ? 19.5 : 23.25; return;
+        }
         if (n && f.suma && f.suma[j] && r1 > 0) { s = xf(1, 3, 1, fmtId(n.dec, n.mil, n.pct), 'right', 0); cs += `<c r="${ref}" s="${s}"><f>SUM(${colL(j)}${r1}:${colL(j)}${r2})</f><v>${n.v}</v></c>`; }
         else if (n) { const cod = !n.dec && !n.mil && !n.pct && String(v).trim().length >= 6; s = xf(b, fill, 1, fmtId(n.dec, n.mil, n.pct), cod ? 'left' : 'right', 0); cs += `<c r="${ref}" s="${s}"><v>${n.v}</v></c>`; }
-        else { s = xf(b, fill, 1, 0, 'left', 0); cs += `<c r="${ref}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${esc(v)}</t></is></c>`; }
+        else { s = xf(b, fill, 1, 0, 'left', 0); cs += tx(s); }
       });
-      if (f.tipo === 'titulo' && f.centro && ncols > 1) merges.push(`A${r}:${colL(ncols - 1)}${r}`);
-      rows += `<row r="${r}"${f.tipo === 'enc' ? ` ht="${Math.max(18, 13.5 * lineasEnc(f) + 6)}" customHeight="1"` : ''}>${cs}</row>`;
+      if (f.merge) merges.push(`${colL(f.merge.j1)}${r}:${colL(f.merge.j2)}${r}`);
+      if (f.tipo === 'titulo' && i === iUltTit && !ht) ht = 22.5;            // línea «Nº de Recibo / Proveedor»
+      if (f.tipo === 'total') ht = 30;
+      if (f.tipo === 'enc') ht = solo.length > 2 ? Math.max(19.5, 13.5 * lineasEnc(f) + 6) : 19.5;
+      rows += `<row r="${r}"${ht ? ` ht="${ht}" customHeight="1"` : ''}>${cs}</row>`;
     });
     const fmtXml = fmts.length ? `<numFmts count="${fmts.length}">${fmts.map((c, i) => `<numFmt numFmtId="${164 + i}" formatCode="${esc(c)}"/>`).join('')}</numFmts>` : '';
     const fnt = (b, sz, col) => `<font>${b ? '<b/>' : ''}<sz val="${sz}"/><color rgb="${col}"/><name val="Calibri"/><family val="2"/></font>`;
@@ -775,7 +792,7 @@ const RG = (() => {
       `<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0C4352"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/><bgColor indexed="64"/></patternFill></fill></fills>` +
       `<borders count="3"><border><left/><right/><top/><bottom/><diagonal/></border>${brd('FFCBD5E1')}${brd('FF1B5E70')}</borders>` +
       `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
-      `<cellXfs count="${xfs.length}">${xfs.map(x => `<xf numFmtId="${x.nf}" fontId="${x.font}" fillId="${x.fill}" borderId="${x.border}" xfId="0" applyFont="1" applyFill="1" applyBorder="1"${x.nf ? ' applyNumberFormat="1"' : ''}${x.h || x.wrap ? ` applyAlignment="1"><alignment${x.h ? ` horizontal="${x.h}"` : ''} vertical="center"${x.wrap ? ' wrapText="1"' : ''}/></xf>` : '/>'}`).join('')}</cellXfs>` +
+      `<cellXfs count="${xfs.length}">${xfs.map(x => `<xf numFmtId="${x.nf}" fontId="${x.font}" fillId="${x.fill}" borderId="${x.border}" xfId="0" applyFont="1" applyFill="1" applyBorder="1"${x.nf ? ' applyNumberFormat="1"' : ''} applyAlignment="1"><alignment${x.h ? ` horizontal="${x.h}"` : ''} vertical="center"${x.wrap ? ' wrapText="1"' : ''}/></xf>`).join('')}</cellXfs>` +
       `<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
     const nombre = esc(String(hoja).replace(/[\\\/?*\[\]:]/g, ' ').slice(0, 31) || 'Recibo');
     const pane = ultEnc ? `<sheetViews><sheetView workbookViewId="0"><pane ySplit="${ultEnc}" topLeftCell="A${ultEnc + 1}" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>` : '<sheetViews><sheetView workbookViewId="0"/></sheetViews>';
@@ -915,7 +932,14 @@ async function extraerPosiciones(file) {
   }
   return out;
 }
+let _preFile = null, _pre = Promise.resolve();
+function precalentarExcel() {                              // adelanta la lectura del PDF y la librería para que «Emitir» en Excel sea inmediato
+  if (state.formato !== 'xlsx' || !state.file || _preFile === state.file) return;
+  const f = _preFile = state.file;
+  _pre = (async () => { if (!window.JSZip) await loadScript(JSZIPJS); const p = await extraerPosiciones(f); if (state.file === f) { state.pos = p; state.posFile = f; } })().catch(() => { _preFile = null; });
+}
 async function excelDelPdf() {
+  await _pre;
   if (!state.posFile || state.posFile !== state.file) { state.pos = await extraerPosiciones(state.file); state.posFile = state.file; }
   const grid = RG.construir(state.pos);
   if (!grid) throw new Error('no reconocí la tabla de productos en el PDF');
@@ -1012,6 +1036,7 @@ function refresh() {
   $('#sp').href = carpetaURL();
   const xl = state.formato === 'xlsx', fmt = xl ? 'Excel' : 'PDF';
   $('#fsFormato').hidden = !!state.pendiente;
+  precalentarExcel();
   $('#hintEmitir').textContent = 'Al emitir se descarga el ' + fmt + ' con el nombre que pide el flujo' + (xl ? ' (mismo formato del PDF, listo para que el comprador lo edite)' : '') + ' y se abre la carpeta del mes en SharePoint. Arrastra ahí ese archivo: el flujo envía los correos solo.';
   $('#esperaTit').textContent = 'Esperando el ' + fmt + ' en la carpeta…';
   $('#esperaHint').innerHTML = 'Arrastra a SharePoint el ' + fmt + ' que se acaba de descargar (ya viene renombrado): <code id="origName"></code>';
