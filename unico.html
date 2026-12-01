@@ -2242,58 +2242,252 @@ setTimeout(_recuperarUnicosAlDashboard, 2500);
 })();
 </script>
 <script id="emb-sharepoint-notif-unico">
-/* ═══ 📨 Notificación de embarque (Único) (nov-2026) — resumen del embarque en SharePoint para el correo automático (Power Automate). Envuelto en try: si falla, la app sigue igual. ═══ */
+/* ═══ 📨 Notificación de embarque (Único · LIQUIDACIÓN) (dic-2026) — MODO MANUAL SharePoint Online
+   Igual que index: al PROCESAR abre un panel con (1) nombre de carpeta para copiar, (2) acceso a SharePoint,
+   (3) el .json «Emb#…» que dispara el flujo, y queda en espera. Para liquidación el nombre lleva el N° de
+   declaración «DE2026…» (ej.: Embarque 22307 - 218 CTNS - SABABA DE2026111324036-3 (Z)): con «DE» + año el
+   flujo sabe que es Liquidación; el corredor (SABABA / CIF) se lee del mismo nombre.
+   Pendientes («Ahora no») quedan en una BANDEJA guardada en la nube (compartida con index, sobrevive a
+   recargas y a la app instalada). Envuelto en try: si falla, la app sigue igual. ═══ */
 (function(){
   if(window._embSPInst_emb_sharepoint_notif_unico) return; window._embSPInst_emb_sharepoint_notif_unico=true;
   try{
 
-  var LS_HIST='_embSP_emitidos_v1', DB='_embSP', ST='h';
+  var LS_HIST='_embSP_emitidos_v1', LS_URL='_embSP_url_v1', LS_PEND='_embSP_pend_v1';
+  var PEND_PREF='_EMBSP_PEND_', CFG_NOMBRE='_CFG_EMB_SP_LINK';
   var MESES=['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
   function toast(m,c,d){
     try{ if(typeof _showToast==='function'){ _showToast(m,c||'green',d||4000); return; } }catch(e){}
-    try{ if(typeof window.toast==='function'){ window.toast(m,(c==='green')?'green':'red'); } }catch(e){}
+    try{ if(typeof window.toast==='function'){ window.toast(m,(c==='green')?'green':(c==='orange'?'orange':'red')); } }catch(e){}
   }
-  function val(id){ var e=document.getElementById(id); return e?String(e.value||'').trim():''; }
   function limpia(s){ return String(s||'').replace(/[\\\/:*?"<>|~{}%&]/g,'').replace(/\s+/g,' ').trim(); } // «#» sí es válido en SharePoint
-  function idb(op,v){
-    return new Promise(function(ok,fail){
-      var r=indexedDB.open(DB,1);
-      r.onupgradeneeded=function(){ r.result.createObjectStore(ST); };
-      r.onerror=function(){ fail(r.error); };
-      r.onsuccess=function(){
-        var tx=r.result.transaction(ST,op==='get'?'readonly':'readwrite'), s=tx.objectStore(ST), q=op==='get'?s.get('dir'):s.put(v,'dir');
-        q.onsuccess=function(){ ok(q.result); }; q.onerror=function(){ fail(q.error); };
-      };
+  function pad2(n){ return (n<10?'0':'')+n; }
+  function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+  function sb(){ try{ return window._sb||(typeof _sb!=='undefined'?_sb:null); }catch(e){ return null; } }
+
+  /* ── N° de declaración: «DE» + año + número (ej. DE2026111324036-3) ── */
+  function normDE(s){ return String(s||'').toUpperCase().replace(/[^A-Z0-9\-]/g,''); }
+  function deValido(s){ return /^DE\d{4}\d+(-\d+)?$/.test(normDE(s)); }
+
+  function nombreCarpeta(m){
+    var cor=/SABABA/i.test(m.corredor)?'SABABA':(/CIF/i.test(m.corredor)?'CIF EXPRESS':String(m.corredor||'CORREDOR').replace(/,?\s*S\.?\s?A\.?$/i,''));
+    var de=normDE(m.declaracion);
+    var tp=m.tipoProveedor==='Exterior'?' (E)':(m.tipoProveedor==='Mixto'?' (M)':' (Z)');
+    return limpia('Embarque '+m.embarque+' - '+m.cantidad+' CTNS - '+cor+(de?' '+de:'')+tp+(m.tipoCarga==='Suministro'?' (S)':''));
+  }
+  function nombreArchivo(carpeta){ return 'Emb#'+String(carpeta).replace(/^(Embarque\s+|Emb#)/i,'')+'.json'; }   // el .json empieza con Emb# (dispara el flujo); la carpeta se llama «Embarque …» (no dispara)
+  function claveCorr(x){ return /SABABA/i.test(x||'')?'SABABA':(/CIF/i.test(x||'')?'CIF':String(x||'').toUpperCase()); }
+  function diferencias(p,m){
+    var r=[], tn=function(t){ return t==='Exterior'?'Extranjero (E)':(t==='Mixto'?'Mixto (M)':'Zona Libre (Z)'); };
+    if(parseInt(p.cantidad,10)!==parseInt(m.cantidad,10)) r.push('Cartones: '+p.cantidad+' → '+m.cantidad);
+    if(claveCorr(p.corredor)!==claveCorr(m.corredor)) r.push('Corredor: '+claveCorr(p.corredor)+' → '+claveCorr(m.corredor));
+    if(p.tipoProveedor && String(p.tipoProveedor)!==String(m.tipoProveedor)) r.push('Tipo: '+tn(p.tipoProveedor)+' → '+tn(m.tipoProveedor));
+    return r;
+  }
+  function hist(){ try{ return JSON.parse(localStorage.getItem(LS_HIST)||'{}'); }catch(e){ return {}; } }
+  function marcar(nro,m){ try{ var h=hist(); h[nro]={t:Date.now(),cantidad:m&&m.cantidad,corredor:m&&m.corredor,tipoProveedor:m&&m.tipoProveedor}; localStorage.setItem(LS_HIST,JSON.stringify(h)); }catch(e){} }
+
+  /* ── Enlace de la carpeta del mes (mismo de index: se lee de la nube) ── */
+  function urls(){ try{ return JSON.parse(localStorage.getItem(LS_URL)||'{}'); }catch(e){ return {}; } }
+  function mesKey(d){ return d.getFullYear()+'-'+pad2(d.getMonth()+1); }
+  function urlAuto(){ var d=new Date(), ruta='/sites/MERCANCIAENTRANSITO/Documentos compartidos/General/EMBARQUES/EMBARQUES - LIQUIDACIONES/EMBARQUES - '+d.getFullYear()+'/Mes #'+pad2(d.getMonth()+1)+' - Embarques '+MESES[d.getMonth()]+' '+d.getFullYear();
+    return 'https://gphdomain.sharepoint.com/sites/MERCANCIAENTRANSITO/Documentos%20compartidos/Forms/AllItems.aspx?id='+encodeURIComponent(ruta); }
+  function cfgLocal(){ var u=urls(); return {url:u.general||'', mes:u.generalMes||''}; }
+  function urlActual(){ return cfgLocal().url||urlAuto(); }
+  function avisoMes(){ var c=cfgLocal(); if(!c.url) return ''; return (c.mes && c.mes!==mesKey(new Date()))?('El enlace guardado es del mes '+c.mes+'. Actualízalo en index › Configuración › Notificación de embarque.'):''; }
+  async function nubeCargarUrl(){
+    try{ var c=sb(); if(!c) return;
+      var r=await c.from('simulador_sesiones').select('datos').eq('nombre',CFG_NOMBRE).maybeSingle();
+      if(r && !r.error && r.data && r.data.datos){ var cf=JSON.parse(r.data.datos), u=urls(); u.general=cf.url||''; u.generalMes=cf.mes||''; localStorage.setItem(LS_URL,JSON.stringify(u)); }
+    }catch(e){ console.warn('embSP url:',e); }
+  }
+  async function guardarEnlace(v){
+    v=String(v||'').trim();
+    if(v && !/^https:\/\//i.test(v)){ toast('El enlace debe empezar con https://','orange',4000); return false; }
+    var u=urls(); u.general=v; u.generalMes=v?mesKey(new Date()):''; try{ localStorage.setItem(LS_URL,JSON.stringify(u)); }catch(e){}
+    var nube=false;
+    try{ var c=sb(); if(c){ var r=await c.from('simulador_sesiones').upsert({nombre:CFG_NOMBRE,datos:JSON.stringify({url:v,mes:u.generalMes,updated_at:new Date().toISOString()}),updated_at:new Date().toISOString()},{onConflict:'nombre'}); nube=!(r&&r.error); } }catch(e){}
+    toast(v?(nube?'🔗 Enlace guardado en la nube para todos':'🔗 Enlace guardado solo en este equipo'):'🔗 Enlace borrado (se usa la carpeta armada automáticamente)',nube||!v?'green':'orange',4500);
+    return true;
+  }
+  function guardarUrl(){
+    var v=window.prompt('Pega el enlace de la carpeta del mes en SharePoint («Mes #'+pad2(new Date().getMonth()+1)+' - Embarques '+MESES[new Date().getMonth()]+' '+new Date().getFullYear()+'»).\nQueda guardado en la nube para todos los usuarios. Déjalo vacío para volver a la carpeta armada automáticamente.',cfgLocal().url);
+    if(v===null) return false; return guardarEnlace(v);
+  }
+  setTimeout(nubeCargarUrl,2500);
+
+  function copiar(txt){
+    return new Promise(function(ok){
+      function viejo(){ try{ var t=document.createElement('textarea'); t.value=txt; t.style.cssText='position:fixed;opacity:0'; document.body.appendChild(t); t.select(); var r=document.execCommand('copy'); t.remove(); ok(!!r); }catch(e){ ok(false); } }
+      try{ if(navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(txt).then(function(){ ok(true); },viejo); return; } }catch(e){}
+      viejo();
     });
   }
-  async function carpetaRaiz(pedir){ /* el selector de carpeta SOLO se abre desde el botón 📨 */
-    if(!window.showDirectoryPicker) return null;
-    var h=null; try{ h=await idb('get'); }catch(e){}
-    if(h){
-      try{
-        var p=await h.queryPermission({mode:'readwrite'});
-        if(p!=='granted' && pedir) p=await h.requestPermission({mode:'readwrite'});
-        if(p!=='granted') h=null;
-      }catch(e){ h=null; }
-    }
-    return h;
+  function descargar(nombre,txt){
+    var a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([txt],{type:'application/json;charset=utf-8'})); a.download=nombre;
+    document.body.appendChild(a); a.click(); setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); },500);
   }
-  // Se llama al PULSAR Procesar (aún hay gesto del usuario): deja el permiso de la carpeta ya concedido.
-  window._embSPPreparar=async function(){
-    try{ window._embSPH=await carpetaRaiz(true); }catch(e){ window._embSPH=null; }
-    return window._embSPH;
-  };
-  window._embSPConfigurar=async function(){
+
+  /* ── BANDEJA de pendientes: local + nube (simulador_sesiones, filas _EMBSP_PEND_<nro>) ── */
+  function pendGet(){ try{ return JSON.parse(localStorage.getItem(LS_PEND)||'{}'); }catch(e){ return {}; } }
+  function pendSet(o){ try{ localStorage.setItem(LS_PEND,JSON.stringify(o)); }catch(e){} }
+  function nubePut(nro,o){ try{ var c=sb(); if(!c) return; c.from('simulador_sesiones').upsert({nombre:PEND_PREF+nro,datos:JSON.stringify(o),updated_at:new Date().toISOString()},{onConflict:'nombre'}).then(function(r){ if(r&&r.error) console.warn('embSP pend:',r.error.message); else { var p=pendGet(); if(p[nro]){ p[nro].n=1; pendSet(p); } } },function(){}); }catch(e){} }
+  function nubeDel(nro){ try{ var c=sb(); if(!c) return; c.from('simulador_sesiones').delete().eq('nombre',PEND_PREF+nro).then(function(){},function(){}); }catch(e){} }
+  function pendPut(m,carpeta,nota){
+    var p=pendGet(), nro=String(m.embarque), o={t:Date.now(),m:m,carpeta:carpeta,nota:nota||'',origen:'unico'};
+    p[nro]=o; pendSet(p); nubePut(nro,o); return o;
+  }
+  function pendQuitar(nro){ var p=pendGet(); delete p[String(nro)]; pendSet(p); nubeDel(String(nro)); }
+  async function pendSync(){
     try{
-      if(!window.showDirectoryPicker){ toast('Este navegador no puede elegir carpetas (usa Chrome o Edge en la computadora).','orange',5000); return; }
-      var h=await window.showDirectoryPicker({mode:'readwrite'}); await idb('set',h); window._embSPH=h;
-      toast('📨 Carpeta de embarques lista: «'+h.name+'». Debe ser la carpeta raíz EMBARQUES sincronizada con SharePoint.','green',6000);
-    }catch(e){ if(e&&e.name!=='AbortError') toast('No se pudo elegir la carpeta: '+(e.message||e),'orange',5000); }
-  };
-  function nombreCarpeta(m){
-    var cor=/SABABA/.test(m.corredor)?'SABABA':(/CIF/.test(m.corredor)?'CIF EXPRESS':String(m.corredor||'CORREDOR').replace(/,?\s*S\.?\s?A\.?$/i,''));
-    return limpia('EMB#'+m.embarque+' - '+m.cantidad+' CTNS - '+cor+(m.tipoProveedor==='Exterior'?' (E)':'')+(m.tipoCarga==='Suministro'?' (S)':''));
+      var c=sb(); if(!c) return;
+      var r=await c.from('simulador_sesiones').select('nombre,datos').like('nombre',PEND_PREF+'%');
+      if(!r || r.error || !r.data) return;
+      var nube={}; r.data.forEach(function(x){ try{ var o=JSON.parse(x.datos); nube[String(x.nombre).slice(PEND_PREF.length)]=o; }catch(e){} });
+      var loc=pendGet(), cambio=false;
+      Object.keys(nube).forEach(function(k){ if(!loc[k] || (nube[k].t||0)>(loc[k].t||0)){ loc[k]=nube[k]; loc[k].n=1; cambio=true; } });
+      Object.keys(loc).forEach(function(k){
+        if(nube[k]) return;
+        if(loc[k].n){ delete loc[k]; cambio=true; }         // ya existía en la nube y desapareció: se resolvió en otro equipo
+        else nubePut(k,loc[k]);                              // pendiente creado sin conexión: se sube
+      });
+      if(cambio) pendSet(loc);
+      chip();
+    }catch(e){ console.warn('embSP sync:',e); }
   }
+  window._embSPAbierto=false; window._embSPDespues=null;
+  function setAbierto(v){ window._embSPAbierto=v; if(!v && window._embSPDespues){ var f=window._embSPDespues; window._embSPDespues=null; setTimeout(function(){ try{ f(); }catch(e){} },300); } }
+  function hace(t){ var mnt=Math.max(0,Math.round((Date.now()-t)/60000)); if(mnt<1) return 'ahora'; if(mnt<60) return 'hace '+mnt+' min'; var h=Math.round(mnt/60); if(h<24) return 'hace '+h+' h'; return 'hace '+Math.round(h/24)+' d'; }
+  function chip(){
+    var o=pendGet(), ks=Object.keys(o), c=document.getElementById('_ns_chip');
+    if(!ks.length){ if(c) c.remove(); return; }
+    ks.sort(function(a,b){ return (o[a].t||0)-(o[b].t||0); });
+    if(!c){
+      c=document.createElement('button'); c.id='_ns_chip'; c.type='button';
+      c.style.cssText='position:fixed;left:14px;bottom:calc(86px + env(safe-area-inset-bottom,0px));z-index:9500;background:#08303a;color:#f1fffc;border:1px solid #2de2c9;border-radius:999px;padding:9px 14px;font-size:12px;font-weight:700;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.45);font-family:system-ui,sans-serif';
+      c.onclick=function(){ bandeja(); };
+      document.body.appendChild(c);
+    }
+    c.textContent='📨 Notificaciones pendientes · '+ks.length;
+  }
+  function bandeja(){
+    var old=document.getElementById('_ns_band'); if(old) old.remove();
+    var o=pendGet(), ks=Object.keys(o).sort(function(a,b){ return (o[b].t||0)-(o[a].t||0); });
+    var ov=document.createElement('div'); ov.id='_ns_band';
+    ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.62);z-index:2147483050;display:flex;align-items:center;justify-content:center;padding:14px;font-family:system-ui,sans-serif';
+    var B='padding:7px 12px;border-radius:8px;cursor:pointer;font-size:12px;font-weight:700;';
+    var rows=ks.length?ks.map(function(k){
+      var x=o[k], m=x.m||{};
+      return '<div style="border:1px solid #17697a;border-radius:10px;padding:10px 12px;margin-bottom:8px;background:#04252b">'
+        +'<div style="font-size:14px;font-weight:800">#'+esc(k)+' <span style="font-size:11px;font-weight:600;opacity:.7">· '+esc(m.cantidad||'?')+' CTNS · '+esc(claveCorr(m.corredor))+' · '+esc(m.tipoEmbarque||'')+'</span></div>'
+        +'<div style="font-size:11px;opacity:.65;margin:2px 0 8px">Quedó pendiente '+hace(x.t||0)+(x.m&&x.m.actualizacion?' · actualización':'')+'</div>'
+        +'<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'+((x.origen||'index')==='unico'?'<button data-abrir="'+esc(k)+'" style="'+B+'border:0;background:#2de2c9;color:#04252b">Abrir y emitir</button>':'<span style="font-size:11px;color:#ffd08a">Se procesó en index: emítela desde index (botón 📂 o este mismo aviso).</span>')+'<button data-quitar="'+esc(k)+'" style="'+B+'border:1px solid #17697a;background:transparent;color:#f1fffc">Descartar</button></div></div>';
+    }).join(''):'<div style="opacity:.75;font-size:13px;padding:10px 0">No hay notificaciones pendientes.</div>';
+    ov.innerHTML='<div style="background:#08303a;color:#f1fffc;border:1px solid #17697a;border-radius:14px;max-width:480px;width:100%;max-height:90vh;overflow:auto;padding:18px;box-shadow:0 20px 50px #000a">'
+      +'<div style="font-size:17px;font-weight:800;margin-bottom:2px">📨 Notificaciones pendientes</div>'
+      +'<div style="font-size:11px;opacity:.7;margin-bottom:12px">Embarques procesados cuyo aviso aún no se emitió. Si cambiaste facturas o cartones después, vuelve a procesar el embarque para refrescar el aviso.</div>'
+      +rows+'<div style="display:flex;justify-content:flex-end;margin-top:8px"><button id="_nb_x" style="'+B+'border:1px solid #17697a;background:transparent;color:#f1fffc">Cerrar</button></div></div>';
+    document.body.appendChild(ov);
+    ov.querySelector('#_nb_x').onclick=function(){ ov.remove(); };
+    ov.addEventListener('click',function(e){ if(e.target===ov) ov.remove(); });
+    ov.querySelectorAll('[data-abrir]').forEach(function(b){ b.onclick=function(){ var x=pendGet()[b.getAttribute('data-abrir')]; ov.remove(); if(x) panel(x.m,x.carpeta,x.nota); }; });
+    ov.querySelectorAll('[data-quitar]').forEach(function(b){ b.onclick=function(){ var k=b.getAttribute('data-quitar'); if(!confirm('¿Descartar la notificación pendiente del embarque #'+k+'?\n\nNo se enviará ningún correo.')) return; pendQuitar(k); chip(); bandeja(); }; });
+  }
+  var cssPuesto=false;
+  function css(){
+    if(cssPuesto) return; cssPuesto=true;
+    var s=document.createElement('style');
+    s.textContent='@keyframes _nsDots{0%,20%{opacity:.2}50%{opacity:1}100%{opacity:.2}}'
+      +'#_ns_ov .ns-d span{animation:_nsDots 1.2s infinite;display:inline-block}#_ns_ov .ns-d span:nth-child(2){animation-delay:.2s}#_ns_ov .ns-d span:nth-child(3){animation-delay:.4s}'
+      +'#_ns_ov button,#_ns_band button{font-family:inherit}';
+    document.head.appendChild(s);
+  }
+
+  /* ── Panel «Notificación de embarque» (queda en espera hasta confirmar) ── */
+  function panel(m,carpeta,nota){
+    css();
+    var old=document.getElementById('_ns_ov'); if(old) old.remove();
+    carpeta=nombreCarpeta(m); pendPut(m,carpeta,nota);
+    setAbierto(true); chip();
+    var d=new Date(), esSab=/SABABA/i.test(m.corredor||'');
+    var ov=document.createElement('div'); ov.id='_ns_ov';
+    ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.62);z-index:2147483000;display:flex;align-items:center;justify-content:center;padding:14px;font-family:system-ui,sans-serif';
+    var B='padding:9px 14px;border-radius:9px;cursor:pointer;font-size:13px;font-weight:700;';
+    var P=B+'border:0;background:#2de2c9;color:#04252b;', S=B+'border:1px solid #17697a;background:transparent;color:#f1fffc;font-weight:600;';
+    ov.innerHTML='<div style="background:#08303a;color:#f1fffc;border:1px solid #17697a;border-radius:14px;max-width:500px;width:100%;max-height:92vh;overflow:auto;padding:18px;box-shadow:0 20px 50px #000a">'
+      +'<div style="font-size:17px;font-weight:800;margin-bottom:2px">📨 Notificación del embarque #'+esc(m.embarque)+' <span style="font-size:11px;font-weight:700;background:#17697a;border-radius:999px;padding:2px 8px;vertical-align:2px">LIQUIDACIÓN</span></div>'
+      +'<div style="font-size:12px;opacity:.75;margin-bottom:12px">Ruta: Embarques › EMBARQUES - '+d.getFullYear()+' › Mes #'+pad2(d.getMonth()+1)+' - Embarques '+MESES[d.getMonth()]+' '+d.getFullYear()+'</div>'
+      +(nota?'<div style="font-size:12px;color:#ffd08a;background:rgba(240,136,62,.12);border:1px solid rgba(240,136,62,.35);border-radius:8px;padding:8px 10px;margin-bottom:10px">'+esc(nota)+'</div>':'')
+      +'<div style="font-size:12px;font-weight:700;margin:6px 0 4px">1 · N° de declaración (DE…)</div>'
+      +'<input id="_ns_de" type="text" autocomplete="off" spellcheck="false" placeholder="DE2026111324036-3" value="'+esc(normDE(m.declaracion))+'" style="width:100%;box-sizing:border-box;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;background:#04252b;color:#f1fffc;border:1px solid #17697a;border-radius:8px;padding:9px 10px;text-transform:uppercase">'
+      +'<div id="_ns_de_h" style="font-size:11px;margin-top:4px"></div>'
+      +'<div style="font-size:12px;font-weight:700;margin:12px 0 4px">2 · Nombre de la carpeta</div>'
+      +'<div style="display:flex;gap:8px;align-items:stretch"><div id="_ns_nom" style="flex:1;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;background:#04252b;border:1px solid #17697a;border-radius:8px;padding:9px 10px;word-break:break-all;user-select:all"></div>'
+      +'<button id="_ns_cp" style="'+S+'">Copiar</button></div>'
+      +'<div style="font-size:12px;font-weight:700;margin:12px 0 4px">3 · SharePoint</div>'
+      +'<div style="display:flex;gap:8px;flex-wrap:wrap"><button id="_ns_ab" style="'+P+'">Abrir SharePoint</button><button id="_ns_cf" style="'+S+'" title="Pegar el enlace de la carpeta del mes para que abra directo ahí">🔗 Enlace</button></div>'
+      +'<div style="font-size:11px;opacity:.7;margin-top:4px">Abre directo en la carpeta del mes. Nuevo › Carpeta › pegar el nombre.</div>'
+      +(avisoMes()?'<div style="font-size:11px;color:#ffd08a;margin-top:4px">⚠ '+esc(avisoMes())+'</div>':'')
+      +'<div style="font-size:12px;font-weight:700;margin:12px 0 4px">4 · Archivo de aviso (dispara el correo)</div>'
+      +'<div style="display:flex;gap:8px;align-items:center;margin-top:6px"><button id="_ns_dl" style="'+P+'"></button></div>'
+      +'<div style="font-size:11px;opacity:.7;margin-top:4px">Al descargar, arrastra el archivo desde la barra de descargas de Chrome (⬇ arriba a la derecha) hasta la carpeta abierta en SharePoint. Conserva el nombre (empieza con Emb#); la carpeta se llama «Embarque…» para que no dispare nada.</div>'
+      +'<div class="ns-d" style="margin:14px 0 10px;font-size:13px;opacity:.9">Esperando confirmación<span>.</span><span>.</span><span>.</span></div>'
+      +'<div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap"><button id="_ns_no" style="'+S+'">Ahora no</button><button id="_ns_ok" style="'+P+'">✅ Ya lo subí</button></div>'
+      +'</div>';
+    document.body.appendChild(ov);
+    function $(id){ return ov.querySelector('#'+id); }
+    function refrescar(){
+      carpeta=nombreCarpeta(m);
+      $('_ns_nom').textContent=carpeta; $('_ns_dl').textContent='⬇ Descargar «'+nombreArchivo(carpeta)+'»';
+      var h=$('_ns_de_h'), v=normDE(m.declaracion);
+      if(!v){ h.style.color=esSab?'#ffd08a':'#9fd8d2'; h.textContent=esSab?'⚠ Sin DE el flujo lo tratará como LOCAL (homologado). Para liquidación pega el N° de declaración.':'Opcional para CIF Express (el flujo ya lo reconoce como liquidación).'; }
+      else if(!deValido(v)){ h.style.color='#ffd08a'; h.textContent='⚠ Formato esperado: DE + año + número (ej. DE2026111324036-3).'; }
+      else { h.style.color='#2de2c9'; h.textContent='✓ El flujo lo reconocerá como Liquidación.'; }
+    }
+    refrescar();
+    var _bu='';
+    function cerrar(){ try{ document.removeEventListener('keydown',kd,true); ov.remove(); }catch(e){} try{ if(_bu) URL.revokeObjectURL(_bu); }catch(e){} chip(); setAbierto(false); }
+    function kd(e){ if(e.key==='Escape'){ e.preventDefault(); cerrar(); } }
+    document.addEventListener('keydown',kd,true);
+    var tmr=null;
+    $('_ns_de').addEventListener('input',function(){
+      var pos=this.selectionStart; m.declaracion=normDE(this.value); if(this.value!==m.declaracion) this.value=m.declaracion;
+      refrescar(); clearTimeout(tmr); tmr=setTimeout(function(){ pendPut(m,carpeta,nota); },600);
+    });
+    $('_ns_cp').onclick=async function(){ var ok=await copiar(carpeta); $('_ns_cp').textContent=ok?'¡Copiado!':'Selecciona y copia'; setTimeout(function(){ try{ $('_ns_cp').textContent='Copiar'; }catch(e){} },1800); };
+    $('_ns_ab').onclick=function(){ try{ window.open(urlActual(),'_blank','noopener'); }catch(e){} };
+    $('_ns_cf').onclick=function(){ guardarUrl(); };
+    $('_ns_dl').onclick=function(){
+      if(esSab && !deValido(m.declaracion) && !confirm('El embarque es SABABA y no tiene N° de declaración (DE…).\n\nSin él, el flujo lo enviará como LOCAL, no como Liquidación.\n¿Descargar de todos modos?')) return;
+      m.generado=new Date().toISOString(); descargar(nombreArchivo(carpeta),JSON.stringify(m,null,2));
+    };
+    $('_ns_no').onclick=function(){ clearTimeout(tmr); pendPut(m,carpeta,nota); cerrar(); toast('📨 Queda pendiente en la bandeja: toca «Notificaciones pendientes» (abajo a la izquierda) o el botón 📨 cuando quieras emitirla','blue',6000); };
+    $('_ns_ok').onclick=function(){
+      if(esSab && !deValido(m.declaracion) && !confirm('El embarque es SABABA y no tiene N° de declaración (DE…): el flujo lo tratará como LOCAL.\n\n¿Confirmar de todos modos?')) return;
+      clearTimeout(tmr); marcar(String(m.embarque),m); pendQuitar(m.embarque); cerrar(); toast('📨 Listo. El correo sale en cerca de 1 minuto cuando el flujo detecte el archivo.','green',6000);
+    };
+    return ov;
+  }
+
+  function dialogo(titulo,texto,botones){
+    return new Promise(function(ok){
+      var ov=document.createElement('div');
+      ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:2147483100;display:flex;align-items:center;justify-content:center;padding:16px;font-family:system-ui,sans-serif';
+      var caja=document.createElement('div');
+      caja.style.cssText='background:#08303a;color:#f1fffc;border:1px solid #17697a;border-radius:14px;max-width:460px;width:100%;padding:20px;box-shadow:0 20px 50px #000a';
+      var t=document.createElement('div'); t.style.cssText='font-size:17px;font-weight:700;margin-bottom:8px'; t.textContent=titulo;
+      var x=document.createElement('div'); x.style.cssText='font-size:14px;line-height:1.45;opacity:.92;white-space:pre-line;margin-bottom:16px'; x.textContent=texto;
+      var fila=document.createElement('div'); fila.style.cssText='display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap';
+      function fin(v){ try{ ov.remove(); }catch(e){} ok(v); }
+      botones.forEach(function(txt,i){
+        var b=document.createElement('button'); b.textContent=txt;
+        b.style.cssText='padding:9px 18px;border-radius:9px;cursor:pointer;'+(i===0?'border:0;background:#2de2c9;color:#04252b;font-weight:700':'border:1px solid #17697a;background:transparent;color:#f1fffc');
+        b.addEventListener('click',function(){ fin(i); }); fila.appendChild(b);
+      });
+      caja.appendChild(t); caja.appendChild(x); caja.appendChild(fila); ov.appendChild(caja); document.body.appendChild(ov);
+    });
+  }
+
   function agrupar(lineas,fDept,fNum){
     var merc=lineas.filter(function(l){ return l && (l.tipoFac||'mercancia')==='mercancia'; }), por={};
     merc.forEach(function(l){
@@ -2303,33 +2497,33 @@ setTimeout(_recuperarUnicosAlDashboard, 2500);
     });
     var deps=Object.keys(por).map(function(d){ return {departamento:d,facturas:Object.keys(por[d].set).length+por[d].sinNum}; })
       .sort(function(a,b){ return b.facturas-a.facturas || (a.departamento<b.departamento?-1:1); });
-    return {merc:merc,deps:deps,total:deps.reduce(function(s,x){ return s+x.facturas; },0)};
+    var _tot=deps.reduce(function(s,x){ return s+x.facturas; },0);
+    deps.forEach(function(x){ x.pct=_tot?Math.round(x.facturas*100/_tot):0; });   // % ya calculado: el flujo solo lo muestra
+    return {merc:merc,deps:deps,total:_tot};
   }
-  function hist(){ try{ return JSON.parse(localStorage.getItem(LS_HIST)||'{}'); }catch(e){ return {}; } }
-  function marcar(nro){ try{ var h=hist(); h[nro]=Date.now(); localStorage.setItem(LS_HIST,JSON.stringify(h)); }catch(e){} }
-  function descargar(nombre,txt){
-    var a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([txt],{type:'application/json'})); a.download=nombre;
-    document.body.appendChild(a); a.click(); setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); },500);
-  }
-  async function emitirManifest(m,forzar,raizPrev){
+
+  async function emitirManual(m,forzar,silencioso){
     try{
       var nro=String(m.embarque||'');
       if(!nro || /^(UNI|EMB)-\d{10,}$/i.test(nro) || /^\d{13}$/.test(nro)) return {ok:false,motivo:'sin número de embarque'};
-      if(!forzar && hist()[nro]) return {ok:true,omitido:true};          // ya se notificó: reprocesar no duplica el correo
       if(!m.departamentos.length){ toast('📨 Sin facturas de mercancía: no se emitió la notificación de embarque','orange',4500); return {ok:false,motivo:'sin facturas'}; }
-      var txt=JSON.stringify(m,null,2), carpeta=nombreCarpeta(m), d=new Date();
-      var raiz=raizPrev||window._embSPH||null; if(!raiz){ try{ raiz=await carpetaRaiz(true); }catch(e){ raiz=null; } }
-      if(!raiz){ descargar('_resumen_embarque.json',txt); toast('📨 No hay carpeta de SharePoint elegida: se descargó _resumen_embarque.json. Súbelo a la carpeta del embarque ('+carpeta+') o toca 📨 en la app para elegirla.','orange',8000); return {ok:false,descargado:true}; }
-      var a=await raiz.getDirectoryHandle(String(d.getFullYear()),{create:true});
-      var b=await a.getDirectoryHandle(MESES[d.getMonth()],{create:true});
-      var c=await b.getDirectoryHandle(carpeta,{create:true});
-      var fh=await c.getFileHandle('_resumen_embarque.json',{create:true}), w=await fh.createWritable();
-      await w.write(txt); await w.close();
-      marcar(nro);
-      toast('📨 Notificación emitida: '+d.getFullYear()+' / '+MESES[d.getMonth()]+' / '+carpeta,'green',5000);
-      return {ok:true,carpeta:carpeta};
+      var prev=hist()[nro], cambios=[], nota='';
+      var pend=pendGet()[nro]; if(pend && pend.m && pend.m.declaracion && !m.declaracion) m.declaracion=pend.m.declaracion;   // conserva el DE ya escrito
+      if(prev && typeof prev==='object') cambios=diferencias(prev,m);
+      if(prev && !forzar && !cambios.length){
+        if(silencioso) return {ok:true,omitido:true};
+        var r=await dialogo('Ya se emitió este embarque','El embarque '+nro+' ya tiene notificación.\n\nNo cambió la cantidad de cartones, el corredor ni el tipo (E/Z).\n¿Deseas emitir otra?',['No','Sí, emitir otra']);
+        if(r!==1) return {ok:true,omitido:true};
+        nota='Reemplazo confirmado: se enviará OTRO correo.';
+      }
+      if(cambios.length){
+        m.actualizacion=true; m.cambios=cambios;
+        nota='Actualización ('+cambios.join('; ')+'). El nombre cambió: crea la carpeta nueva (o renombra la anterior) y sube el aviso nuevo; el flujo solo dispara con archivos NUEVOS.';
+      }
+      panel(m,nombreCarpeta(m),nota);
+      return {ok:true,carpeta:nombreCarpeta(m),panel:true};     // no bloquea el guardado: el panel queda en espera
     }catch(e){
-      console.warn('embSP:',e); toast('📨 No se pudo emitir la notificación del embarque: '+(e&&e.message||e),'orange',6000);
+      console.warn('embSP:',e); try{ await dialogo('No se pudo preparar la notificación del embarque',String(e&&e.message||e),['Entendido']); }catch(x){}
       return {ok:false,error:String(e&&e.message||e)};
     }
   }
@@ -2342,12 +2536,22 @@ setTimeout(_recuperarUnicosAlDashboard, 2500);
     var nombreCor=cor==='sababa'?'SABABA IMPORTS, S.A.':(cor==='cifexp'?'CIF EXPRESS, S.A.':String(data.provCorredor||'').trim()||'No identificado');
     var tp=String(data.tipoProveedor||'ZL').toUpperCase();
     var sumi=g.merc.some(function(l){ return String(l.deptCat||'').toUpperCase().indexOf('SUMI')>=0; }) || /suministro|supply/i.test(String(data.desc||''));
-    return { v:2, embarque:String(data.nro||'').trim(), cantidad:parseInt(data.cartones,10)||0,
-      corredor:nombreCor, tipoProveedor:tp==='IMP'?'Exterior':(tp==='MIX'?'Mixto':'Zona Libre'),
+    return { v:4, embarque:String(data.nro||'').trim(), cantidad:parseInt(data.cartones,10)||0,
+      corredor:nombreCor, declaracion:normDE(data.declaracion||data.nDeclaracion||''),
+      tipoProveedor:tp==='IMP'?'Exterior':(tp==='MIX'?'Mixto':'Zona Libre'),
       tipoEmbarque:'Liquidación', tipoCarga:sumi?'Suministro':'Mercancía',
       totalFacturas:g.total, departamentos:g.deps, generado:new Date().toISOString() };
   }
-  window._embSPEmitirUnico=function(data,raiz,forzar){ return emitirManifest(armarUnico(data),forzar,raiz); };
+
+  /* API pública (mismos nombres que antes, para no tocar el resto de la app) */
+  window._embSPPreparar=async function(){ return true; };                    // ya no hay permisos de carpeta que pedir
+  window._embSPConfigurar=function(){ bandeja(); };                          // botón 📨: bandeja de pendientes
+  window._embSPEmitirUnico=function(data,raiz,forzar){ return emitirManual(armarUnico(data),forzar,false); };
+
+  /* Si hay un panel abierto, no recargar/cerrar la pantalla de éxito hasta terminar */
+  function iniciar(){ try{ chip(); pendSync(); }catch(e){} }
+  if(document.readyState==='complete') setTimeout(iniciar,1200); else window.addEventListener('load',function(){ setTimeout(iniciar,1200); });
+  document.addEventListener('visibilitychange',function(){ if(document.visibilityState==='visible') pendSync(); });
 
   }catch(e){ console.warn("embSP init",e); }
 })();

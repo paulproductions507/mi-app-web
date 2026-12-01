@@ -10813,11 +10813,18 @@ function _zlhPopulateKPIs(){
 // cambia con la herramienta de corrección / fecha de recepción). Se lee el texto AAAA-MM-DD directo,
 // sin new Date() (evita corrimientos por zona horaria). En embarques viejos sin fechaProceso: usa
 // fecha, y si esa fecha es futura (recepción posterior, ej. 01-nov) usa el mes en que se trabajó (ts).
+var _FORZAR_MES_POR_FECHA = {'22290':1,'22291':1}; // cerrados en octubre, contabilizados en noviembre
 function _ymProcEmb(d){
   if(!d) return null;
   var ok=function(s){ return typeof s==='string' && /^\d{4}-\d{2}-\d{2}/.test(s) && s.slice(0,4)!=='0000'; };
   var hoy=_hoyLocalISO(), f=null;
-  if(ok(d.fechaProceso)) f=d.fechaProceso.slice(0,10);
+  // (dic-2026) Si la fecha se corrigió a mano (📅 Corregir Fecha) o el embarque está en la lista de
+  // abajo, el mes del Resumen es el de d.fecha — el MISMO que usa el Dashboard/Tendencias — en vez de
+  // fechaProceso (que no cambia). Así Resumen y Dashboard cuentan los mismos embarques por mes.
+  var _nroK=String(d.nro||'').trim();
+  if((d.fechaProcesoManual===true || _FORZAR_MES_POR_FECHA[_nroK]) && ok(d.fecha)) f=d.fecha.slice(0,10);
+  if(f){ /* ya resuelto por corrección manual */ }
+  else if(ok(d.fechaProceso)) f=d.fechaProceso.slice(0,10);
   else if(d.snap && ok(d.snap.fechaProceso)) f=d.snap.fechaProceso.slice(0,10);
   else {
     f=(typeof _fechaEmbarqueReal==='function') ? _fechaEmbarqueReal(d) : (ok(d.fecha)?d.fecha.slice(0,10):null);
@@ -15535,6 +15542,7 @@ async function _corregirFechaEmbarque(nro, nuevaFecha){
     d.fecha = nuevaFecha;
     if(d.snap) d.snap.fecha = nuevaFecha;
     d.fechaDoc = nuevaFecha;
+    d.fechaProcesoManual = true; // (dic-2026) el Resumen del inicio también usa esta fecha
     d.ts = Date.now();
   });
   saveTendData();
@@ -15542,6 +15550,21 @@ async function _corregirFechaEmbarque(nro, nuevaFecha){
   return true;
 }
 
+// (dic-2026) Ciudades por país para el origen por factura del modal "Corregir Embarque"
+function _fixCiudadesDe(p){
+  var m = window._CIUDADES_POR_PAIS || {};
+  if(!p) return [];
+  var k = p; if(p==='Panamá') k = m['Panamá'] ? 'Panamá' : 'Panama'; if(p==='España') k = m['España'] ? 'España' : 'Espana';
+  var r = m[k] || m[p] || [];
+  if(p==='Panamá' && !r.length) r = ['Zona Libre de Colón','Ciudad de Panamá'];
+  return r;
+}
+function _fixOrigenLineaRefresh(selP){
+  var wrap = selP.parentNode; var selC = wrap && wrap.querySelector('._fix_orig_ciudad'); if(!selC) return;
+  var cs = _fixCiudadesDe(_paisCanon(selP.value));
+  selC.innerHTML = '<option value="">— Ciudad / puerto —</option>' + cs.map(function(c){ return '<option value="'+String(c).replace(/"/g,'&quot;')+'">'+c+'</option>'; }).join('');
+  if(_paisCanon(selP.value)==='Panamá' && cs.length) selC.value = cs[0];
+}
 // UI modal para corregir fecha
 function _corregirFechaUI(idx){
   var d = tendData[idx];
@@ -15769,6 +15792,28 @@ function _corregirRubroUI(idx){
       +'<select data-idx="'+realIdx+'" class="_fix_rubro_sel" style="width:100%;background:var(--s2);border:1px solid rgba(240,136,62,.3);border-radius:7px;padding:7px 9px;color:var(--text);font-size:12px">'+sel+'</select>'
     +'</div>';
   }
+  // ── (dic-2026) ORIGEN POR PROVEEDOR/FACTURA — para embarques mixtos (Zona Libre + exterior) ──
+  var _baseOrigFix = (tipoActual==='ZL') ? {pais:'Panamá', ciudad:(_ciudadInit||'Zona Libre de Colón')} : {pais:(_paisInit||''), ciudad:(_ciudadInit||'')};
+  var _PAISES_LIN = [['Panamá','🇵🇦 Panamá / Zona Libre']].concat(_PAISES_FULL);
+  function _fixOrigenLineaHtml(l,realIdx){
+    var p0 = l.pais ? _paisCanon(l.pais) : _paisCanon(_baseOrigFix.pais);
+    var c0 = l.pais ? (l.ciudad||'') : (_baseOrigFix.ciudad||'');
+    var n0 = _sinAcentos(p0||'').toLowerCase();
+    var enLista = false;
+    var optsP = '<option value=""'+(!p0?' selected':'')+'>— Sin país —</option>' + _PAISES_LIN.map(function(x){
+      var on = n0 && _sinAcentos(x[0]).toLowerCase()===n0; if(on) enLista=true;
+      return '<option value="'+x[0]+'"'+(on?' selected':'')+'>'+x[1]+'</option>';
+    }).join('');
+    if(p0 && !enLista) optsP += '<option value="'+p0.replace(/"/g,'&quot;')+'" selected>'+p0+'</option>';
+    var cs = _fixCiudadesDe(p0).slice(); if(c0 && cs.indexOf(c0)<0) cs.unshift(c0);
+    var optsC = '<option value="">— Ciudad / puerto —</option>' + cs.map(function(c){ return '<option value="'+String(c).replace(/"/g,'&quot;')+'"'+(c===c0?' selected':'')+'>'+c+'</option>'; }).join('');
+    var st='width:100%;background:var(--s2);border:1px solid rgba(167,113,247,.35);border-radius:7px;padding:7px 9px;color:var(--text);font-size:12px';
+    return '<div style="font-size:9px;color:var(--muted);font-weight:700;text-transform:uppercase;letter-spacing:.04em;margin:8px 0 3px">🌍 Origen de esta factura</div>'
+      +'<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">'
+      +'<select class="_fix_orig_pais" data-idx="'+realIdx+'" data-p0="'+(p0||'').replace(/"/g,'&quot;')+'" data-c0="'+(c0||'').replace(/"/g,'&quot;')+'" onchange="_fixOrigenLineaRefresh(this)" style="'+st+'">'+optsP+'</select>'
+      +'<select class="_fix_orig_ciudad" data-idx="'+realIdx+'" style="'+st+'">'+optsC+'</select>'
+      +'</div>';
+  }
   var rubroOptsMerc = '<option value="mercancia">📦 Mercancía (correcto)</option>' + rubroOpts;
   function _lineaMercHtml(l,realIdx){
     var tipoAct = l.tipoFac || 'mercancia';
@@ -15778,7 +15823,7 @@ function _corregirRubroUI(idx){
     return '<div id="_fix_linea_wrap_'+realIdx+'" data-linea-idx="'+realIdx+'" style="background:var(--bg);border:1px solid '+(esRara?'rgba(248,81,73,.4)':'var(--border)')+';border-radius:10px;padding:10px 12px;margin-bottom:8px">'
       +(esRara?'<div style="font-size:9px;color:#f85149;font-weight:700;margin-bottom:6px">⚠️ Esta línea NO es mercancía — reclasifícala abajo</div>':'')
       +'<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;margin-bottom:6px">'
-        +'<div style="font-size:12px;font-weight:700;color:var(--text);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+(l.prov||l.desc||'Mercancía')+'</div>'
+        +'<input type="text" data-idx="'+realIdx+'" class="_fix_prov_merc" value="'+String(l.prov||l.desc||'Mercancía').replace(/"/g,'&quot;')+'" title="Proveedor (editable)" style="font-size:12px;font-weight:700;color:var(--text);flex:1;min-width:0;background:var(--s2);border:1px solid var(--border);border-radius:6px;padding:5px 7px">'
         +'<input type="number" step="0.01" data-monto-idx="'+realIdx+'" class="_fix_monto_merc" value="'+Number(l.costo||0).toFixed(2)+'" style="width:110px;text-align:right;background:var(--s2);border:1px solid rgba(88,166,255,.4);border-radius:6px;padding:5px 7px;color:var(--blue-l);font-family:monospace;font-size:12px;font-weight:800">'
         +'<button type="button" class="_fix_del_linea" data-del-idx="'+realIdx+'" title="Eliminar esta factura" style="background:rgba(248,81,73,.1);border:1px solid rgba(248,81,73,.35);color:#f85149;border-radius:6px;padding:5px 8px;font-size:12px;cursor:pointer;flex-shrink:0">🗑️</button>'
       +'</div>'
@@ -15788,6 +15833,7 @@ function _corregirRubroUI(idx){
       +'<select data-idx="'+realIdx+'" class="_fix_tipo_merc_sel" style="width:100%;background:var(--s2);border:1px solid '+(esRara?'rgba(248,81,73,.4)':'rgba(88,166,255,.3)')+';border-radius:7px;padding:7px 9px;color:var(--text);font-size:12px;margin-bottom:6px">'+selMerc+'</select>'
       +'<div style="font-size:9px;color:var(--muted);font-weight:700;text-transform:uppercase;letter-spacing:.04em;margin-bottom:3px">Departamento (encabezado del embarque)</div>'
       +'<input type="text" data-idx="'+realIdx+'" class="_fix_dept_merc" value="'+deptVal+'" placeholder="Ej: Hogar, Caballeros, Damas..." style="width:100%;background:var(--s2);border:1px solid rgba(63,185,80,.3);border-radius:7px;padding:7px 9px;color:var(--green-l);font-size:12px;font-weight:600">'
+      +_fixOrigenLineaHtml(l,realIdx)
     +'</div>';
   }
 
@@ -16160,6 +16206,11 @@ function _corregirRubroUI(idx){
         cambios++;
       }
     });
+    // ── (dic-2026) Proveedor editable por línea de mercancía ──
+    ov.querySelectorAll('._fix_prov_merc').forEach(function(inp){
+      var i = parseInt(inp.dataset.idx,10), v = inp.value.trim(), ln = d.invLines[i];
+      if(ln && v && v !== String(ln.prov||ln.desc||'Mercancía')){ ln.prov = v; cambios++; }
+    });
     // ── Reclasificar líneas de la pestaña Mercancía (ej. seguro/flete que
     //    quedaron mal etiquetados y estaban inflando el valor mercancía) ──
     ov.querySelectorAll('._fix_tipo_merc_sel').forEach(function(sel){
@@ -16235,10 +16286,32 @@ function _corregirRubroUI(idx){
       d.tipoProveedor = (_nuevoTipoZL==='EXT'||_nuevoTipoZL==='IMP') ? 'IMP' : 'ZL';
       if(d.snap){ d.snap.tipo = _nuevoTipoZL; d.snap.tipoProveedor = d.tipoProveedor; }
       if(d.invLines) d.invLines.forEach(function(l){
-        if(l && l.tipoFac==='mercancia') l.tipoProv = d.tipoProveedor;
+        if(l && l.tipoFac==='mercancia' && !l.origenManual) l.tipoProv = d.tipoProveedor;
       });
       cambios++;
     }
+    // ── (dic-2026) ORIGEN POR FACTURA (embarques mixtos): cada línea guarda su país/ciudad y su
+    //    régimen (Panamá = Zona Libre · otro país = Importación). Los reportes por origen y por
+    //    tipo ya suman línea por línea, así cada monto cae donde corresponde. ──
+    (function(){
+      var _selsO = ov.querySelectorAll('._fix_orig_pais'); if(!_selsO.length) return;
+      var _bp = _paisCanon(_baseOrigFix.pais||''), _items = [], _hayMixto = false;
+      _selsO.forEach(function(sp){
+        var ln = d.invLines[parseInt(sp.dataset.idx,10)]; if(!ln) return;
+        var sc = sp.parentNode.querySelector('._fix_orig_ciudad');
+        var p = _paisCanon(sp.value), c = sc ? sc.value : '';
+        var cambio = (p !== _paisCanon(sp.dataset.p0||'')) || (c !== (sp.dataset.c0||''));
+        if(p && p !== _bp) _hayMixto = true;
+        _items.push({ln:ln, p:p, c:c, cambio:cambio});
+      });
+      _items.forEach(function(it){
+        if(!it.p) return;
+        if(!(it.cambio || _hayMixto || it.ln.origenManual)) return;
+        if(it.cambio) cambios++;
+        it.ln.pais = it.p; it.ln.ciudad = it.c; it.ln.origenManual = true;
+        if(it.cambio || _hayMixto) it.ln.tipoProv = /^panam/i.test(it.p) ? 'ZL' : 'IMP';
+      });
+    })();
     // ── Vía de transporte: SIEMPRE guardar ──
     if(_nuevaVia){
       d.viaTransporte = _nuevaVia;
@@ -20038,13 +20111,13 @@ function _correrProcesoProveedores(){
             }
           }
           // SIEMPRE actualizar tipoProv — fix: no dejar valor incorrecto (e.g. ZL en embarques IMP)
-          l.tipoProv = (tipoEmb==='EXT'||tipoEmb==='IMP') ? 'IMP' : 'ZL';
+          if(!l.origenManual) l.tipoProv = (tipoEmb==='EXT'||tipoEmb==='IMP') ? 'IMP' : 'ZL';
         } else {
           // ── REGLA: sin homologado → usar proveedor PADRE (quitar S.I -) ──
           var parent = p.replace(/^S\.I\s*[-–]\s*/i,'').trim();
           if(parent && parent !== p){ l.prov = parent; fixed++; }
           // SIEMPRE sincronizar tipoProv con tipo real del embarque
-          l.tipoProv = (tipoEmb==='EXT'||tipoEmb==='IMP') ? 'IMP' : 'ZL';
+          if(!l.origenManual) l.tipoProv = (tipoEmb==='EXT'||tipoEmb==='IMP') ? 'IMP' : 'ZL';
         }
       } else if(isSabEmb && !esMerc){
         // Gastos de Sababa con homologado: también asignar S.I.
@@ -20064,7 +20137,7 @@ function _correrProcesoProveedores(){
         var parentLiq = p.replace(/^S\.I\s*[-–]\s*/i,'').trim();
         if(parentLiq && parentLiq !== p){ l.prov = parentLiq; fixed++; }
         // SIEMPRE sincronizar tipoProv con tipo real del embarque
-        l.tipoProv = (tipoEmb==='EXT'||tipoEmb==='IMP') ? 'IMP' : 'ZL';
+        if(!l.origenManual) l.tipoProv = (tipoEmb==='EXT'||tipoEmb==='IMP') ? 'IMP' : 'ZL';
       }
     });
   });
@@ -26891,7 +26964,7 @@ function exportDashboardExcel(){
       var _tipoEmbD=((d.snap&&d.snap.tipo)||d.tipo||'ZL');
       mercLines.forEach(function(l){
         var pais=l.pais?_paisCanon(l.pais):_basePais;
-        if(/^panam/i.test(pais)){ pais = (_tipoEmbD!=='EXT') ? 'Panamá (Zona Libre)' : 'Panamá (Importación)'; }
+        if(/^panam/i.test(pais)){ var _tlO=(l.origenManual && l.tipoProv)?String(l.tipoProv).toUpperCase():''; var _esZLO=_tlO==='ZL'?true:(_tlO==='IMP'?false:(_tipoEmbD!=='EXT')); pais = _esZLO ? 'Panamá (Zona Libre)' : 'Panamá (Importación)'; }
         if(!origMap[pais]) origMap[pais]={};
         var dept=l.deptCat||l.dept||'Sin Categoría';
         if(!origMap[pais][dept]) origMap[pais][dept]={orig:0,inv:0,noMerc:0,piezas:0};
@@ -43602,6 +43675,63 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
   var LS_PEND='_embSP_pend_v1';
   function pendGet(){ try{ return JSON.parse(localStorage.getItem(LS_PEND)||'{}'); }catch(e){ return {}; } }
   function pendSet(o){ try{ localStorage.setItem(LS_PEND,JSON.stringify(o)); }catch(e){} }
+  /* (dic-2026) BANDEJA en la nube: cada pendiente es una fila _EMBSP_PEND_<nro> en simulador_sesiones, compartida con Único.
+     Así el aviso «Ahora no» no se pierde al cambiar de equipo, de navegador o de app instalada. */
+  var PEND_PREF='_EMBSP_PEND_';
+  function sbC(){ try{ return window._sb||null; }catch(e){ return null; } }
+  function nubePut(nro,o){ try{ var c=sbC(); if(!c) return; c.from('simulador_sesiones').upsert({nombre:PEND_PREF+nro,datos:JSON.stringify(o),updated_at:new Date().toISOString()},{onConflict:'nombre'}).then(function(r){ if(r&&r.error) console.warn('embSP pend:',r.error.message); else { var p=pendGet(); if(p[nro]){ p[nro].n=1; pendSet(p); } } },function(){}); }catch(e){} }
+  function nubeDel(nro){ try{ var c=sbC(); if(!c) return; c.from('simulador_sesiones').delete().eq('nombre',PEND_PREF+nro).then(function(){},function(){}); }catch(e){} }
+  async function pendSync(){
+    try{
+      var c=sbC(); if(!c) return;
+      var r=await c.from('simulador_sesiones').select('nombre,datos').like('nombre',PEND_PREF+'%');
+      if(!r || r.error || !r.data) return;
+      var nube={}; r.data.forEach(function(x){ try{ nube[String(x.nombre).slice(PEND_PREF.length)]=JSON.parse(x.datos); }catch(e){} });
+      var loc=pendGet(), cambio=false;
+      Object.keys(nube).forEach(function(k){ if(!loc[k] || (nube[k].t||0)>(loc[k].t||0)){ loc[k]=nube[k]; loc[k].n=1; cambio=true; } });
+      Object.keys(loc).forEach(function(k){
+        if(nube[k]) return;
+        if(loc[k].n){ delete loc[k]; cambio=true; }      // ya estaba en la nube y desapareció: se resolvió en otro equipo
+        else nubePut(k,loc[k]);                           // pendiente creado sin conexión: se sube
+      });
+      if(cambio) pendSet(loc);
+      chip();
+    }catch(e){ console.warn('embSP sync:',e); }
+  }
+  function hace(t){ var mnt=Math.max(0,Math.round((Date.now()-t)/60000)); if(mnt<1) return 'ahora'; if(mnt<60) return 'hace '+mnt+' min'; var h=Math.round(mnt/60); if(h<24) return 'hace '+h+' h'; return 'hace '+Math.round(h/24)+' d'; }
+  // Al reabrir un pendiente se refrescan las facturas por departamento desde el embarque ya guardado (por si faltaba una factura)
+  function refrescarDesdeRegistro(m){
+    try{
+      var td=window.tendData||[]; var d=td.find(function(t){ return t && String(t.nro||'').trim()===String(m.embarque).trim(); }); if(!d) return m;
+      var L=(d.snap&&d.snap.invLines)||d.invLines||[];
+      var g=agrupar(L,function(l){ return l.deptCat||l.dept||l.depto||l.departamento; },function(l){ return l.nfac||l.numFact||l.nroFact||l.factura; });
+      if(g.total>0){ m.departamentos=g.deps; m.totalFacturas=g.total; }
+    }catch(e){} return m;
+  }
+  function bandeja(){
+    var old=document.getElementById('_ns_band'); if(old) old.remove();
+    var o=pendGet(), ks=Object.keys(o).sort(function(a,b){ return (o[b].t||0)-(o[a].t||0); });
+    var ov=document.createElement('div'); ov.id='_ns_band';
+    ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.62);z-index:2147483050;display:flex;align-items:center;justify-content:center;padding:14px;font-family:system-ui,sans-serif';
+    var B='padding:7px 12px;border-radius:8px;cursor:pointer;font-size:12px;font-weight:700;font-family:inherit;';
+    var rows=ks.length?ks.map(function(k){
+      var x=o[k], m=x.m||{}, propio=(x.origen||'index')!=='unico';
+      return '<div style="border:1px solid #17697a;border-radius:10px;padding:10px 12px;margin-bottom:8px;background:#04252b">'
+        +'<div style="font-size:14px;font-weight:800">#'+esc(k)+' <span style="font-size:11px;font-weight:600;opacity:.7">· '+esc(m.cantidad||'?')+' CTNS · '+esc(claveCorr(m.corredor))+' · '+esc(m.tipoEmbarque||'')+'</span></div>'
+        +'<div style="font-size:11px;opacity:.65;margin:2px 0 8px">Quedó pendiente '+hace(x.t||0)+(m.actualizacion?' · actualización':'')+'</div>'
+        +'<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'+(propio?'<button data-abrir="'+esc(k)+'" style="'+B+'border:0;background:#2de2c9;color:#04252b">Abrir y emitir</button>':'<span style="font-size:11px;color:#ffd08a">Se procesó en Único (liquidación): emítela desde Único (botón 📨).</span>')
+        +'<button data-quitar="'+esc(k)+'" style="'+B+'border:1px solid #17697a;background:transparent;color:#f1fffc">Descartar</button></div></div>';
+    }).join(''):'<div style="opacity:.75;font-size:13px;padding:10px 0">No hay notificaciones pendientes.</div>';
+    ov.innerHTML='<div style="background:#08303a;color:#f1fffc;border:1px solid #17697a;border-radius:14px;max-width:480px;width:100%;max-height:90vh;overflow:auto;padding:18px;box-shadow:0 20px 50px #000a">'
+      +'<div style="font-size:17px;font-weight:800;margin-bottom:2px">📨 Notificaciones pendientes</div>'
+      +'<div style="font-size:11px;opacity:.7;margin-bottom:12px">Embarques procesados cuyo aviso aún no se emitió. Al abrirlos se refrescan las facturas por departamento con lo último guardado.</div>'
+      +rows+'<div style="display:flex;justify-content:flex-end;margin-top:8px"><button id="_nb_x" style="'+B+'border:1px solid #17697a;background:transparent;color:#f1fffc">Cerrar</button></div></div>';
+    document.body.appendChild(ov);
+    ov.querySelector('#_nb_x').onclick=function(){ ov.remove(); };
+    ov.addEventListener('click',function(e){ if(e.target===ov) ov.remove(); });
+    ov.querySelectorAll('[data-abrir]').forEach(function(b){ b.onclick=function(){ var x=pendGet()[b.getAttribute('data-abrir')]; ov.remove(); if(x){ var mm=refrescarDesdeRegistro(x.m); panel(mm,x.carpeta,x.nota); } }; });
+    ov.querySelectorAll('[data-quitar]').forEach(function(b){ b.onclick=function(){ var k=b.getAttribute('data-quitar'); if(!confirm('¿Descartar la notificación pendiente del embarque #'+k+'?\n\nNo se enviará ningún correo.')) return; var p=pendGet(); delete p[k]; pendSet(p); nubeDel(k); chip(); bandeja(); }; });
+  }
   function pendUltimo(){ var o=pendGet(), ks=Object.keys(o); if(!ks.length) return null; ks.sort(function(a,b){ return (o[a].t||0)-(o[b].t||0); }); return o[ks[ks.length-1]]; }
   window._embSPAbierto=false; window._embSPDespues=null;
   function setAbierto(v){
@@ -43615,10 +43745,10 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
     if(!c){
       c=document.createElement('button'); c.id='_ns_chip'; c.type='button';
       c.style.cssText='position:fixed;left:14px;bottom:calc(86px + env(safe-area-inset-bottom,0px));z-index:9500;background:#08303a;color:#f1fffc;border:1px solid #2de2c9;border-radius:999px;padding:9px 14px;font-size:12px;font-weight:700;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.45);font-family:system-ui,sans-serif';
-      c.onclick=function(){ var x=pendUltimo(); if(x) panel(x.m,x.carpeta,x.nota); };
+      c.onclick=function(){ bandeja(); };
       document.body.appendChild(c);
     }
-    c.textContent='📨 Notificación pendiente · #'+u.m.embarque+(ks.length>1?' (+'+(ks.length-1)+')':'');
+    c.textContent='📨 Notificaciones pendientes · '+ks.length;
   }
   var cssPuesto=false;
   function css(){
@@ -43632,7 +43762,7 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
   function panel(m,carpeta,nota){
     css();
     var old=document.getElementById('_ns_ov'); if(old) old.remove();
-    var _pe=pendGet(); _pe[String(m.embarque)]={t:Date.now(),m:m,carpeta:carpeta,nota:nota||''}; pendSet(_pe);   // queda pendiente hasta confirmar
+    var _pe=pendGet(); _pe[String(m.embarque)]={t:Date.now(),m:m,carpeta:carpeta,nota:nota||'',origen:'index'}; pendSet(_pe); nubePut(String(m.embarque),_pe[String(m.embarque)]);   // queda pendiente hasta confirmar
     setAbierto(true); chip();
     var d=new Date(), nombreArch='Emb#'+String(carpeta).replace(/^(Embarque\s+|Emb#)/i,'')+'.json';   // el .json empieza con Emb# (dispara el flujo); la carpeta se llama «Embarque …» (no dispara)
     var ov=document.createElement('div'); ov.id='_ns_ov';
@@ -43668,7 +43798,7 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
     $('_ns_cf').onclick=function(){ guardarUrl(); };
     $('_ns_dl').onclick=function(){ descargar(nombreArch,JSON.stringify(m,null,2)); };
     $('_ns_no').onclick=function(){ cerrar(); toast('📨 Queda pendiente: toca el aviso «Notificación pendiente» o el botón 📂 cuando quieras emitirla','blue',5000); };
-    $('_ns_ok').onclick=function(){ marcar(String(m.embarque),m); var _p2=pendGet(); delete _p2[String(m.embarque)]; pendSet(_p2); cerrar(); toast('📨 Listo. El correo sale en cerca de 1 minuto cuando el flujo detecte el archivo.','green',6000); };
+    $('_ns_ok').onclick=function(){ marcar(String(m.embarque),m); var _p2=pendGet(); delete _p2[String(m.embarque)]; pendSet(_p2); nubeDel(String(m.embarque)); cerrar(); toast('📨 Listo. El correo sale en cerca de 1 minuto cuando el flujo detecte el archivo.','green',6000); };
     return ov;
   }
 
@@ -43746,7 +43876,7 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
   window._embSPPreparar=async function(){ return true; };                       // ya no hay permisos de carpeta que pedir
   window._embSPConfigurar=function(){                                         // botón 📂: reabre el panel del embarque actual
     var nro=val('s1_nro_emb'), pu=pendUltimo();
-    if(!nro){ if(pu){ panel(pu.m,pu.carpeta,pu.nota); return; } guardarUrl(); return; }
+    if(!nro){ if(pu){ bandeja(); return; } guardarUrl(); return; }
     return emitirManual(armar(nro),true,false);
   };
   window._embSPEmitir=function(nombre,forzar,silencioso){
@@ -43764,7 +43894,8 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
     };
     w._sp=true; window._recargarAlInicio=w;
   })();
-  function iniciarChip(){ try{ chip(); }catch(e){} }
+  function iniciarChip(){ try{ chip(); setTimeout(pendSync,1500); }catch(e){} }
+  document.addEventListener('visibilitychange',function(){ if(document.visibilityState==='visible') pendSync(); });
   if(document.readyState==='complete') iniciarChip(); else window.addEventListener('load',iniciarChip);
 
   }catch(e){ console.warn("embSP init",e); }
