@@ -400,6 +400,9 @@ button.mini{min-height:36px;padding:4px 12px;font-size:.82rem;border-radius:.4re
       <button id="expExtra" type="button" class="small" hidden>Descargar proveedores nuevos (CSV)</button>
     </div>
     <p class="hint">Para que todos los compañeros vean la lista actualizada, sube <b>listas.json</b> al servidor, junto a este archivo.</p>
+    <div style="margin-top:14px"><span class="hint">Envío automático por Dropbox (en prueba). Se conecta una sola vez en cada computadora.</span>
+      <div class="actions" style="margin-top:6px"><button id="dbxBtn" type="button" class="small">Conectar Dropbox</button><button id="dbxOff" type="button" class="small" hidden>Desconectar Dropbox</button></div>
+      <p class="msg" id="dbxMsg" role="status" aria-live="polite"></p></div>
     <div id="vincBox" style="margin-top:14px"><span class="hint">Vincula una sola vez la carpeta principal RECIBOS COMPLETADOS sincronizada en tu OneDrive. Así la app le pasa los datos al flujo (sin generar ningún PDF) y confirma sola cuando el PDF aparece.</span>
       <div class="actions" style="margin-top:6px"><button id="vincBtn" type="button" class="small">Vincular carpeta sincronizada</button><button id="desvincBtn" type="button" class="small" hidden>Desvincular</button></div>
       <p class="msg" id="vincMsg" role="status" aria-live="polite"></p></div>
@@ -1073,6 +1076,7 @@ function refresh() {
   $('#fsFormato').hidden = !!state.pendiente;
   precalentarExcel();
   $('#hintEmitir').textContent = 'Al emitir se descarga el ' + fmt + ' con el nombre que pide el flujo' + (xl ? ' (mismo formato del PDF, listo para que el comprador lo edite)' : '') + ' y se abre la carpeta del mes en SharePoint. Arrastra ahí ese archivo: el flujo envía los correos solo.';
+  if (store.get('dbxRefresh', '')) $('#hintEmitir').textContent = 'Al emitir, el ' + fmt + ' se sube solo a Dropbox y se verifica que llegó completo.';
   $('#esperaTit').textContent = 'Esperando el ' + fmt + ' en la carpeta…';
   $('#esperaHint').innerHTML = 'Arrastra a SharePoint el ' + fmt + ' que se acaba de descargar (ya viene renombrado): <code id="origName"></code>';
   $('#origName').textContent = state.emitidoNombre || buildName();
@@ -1267,11 +1271,119 @@ async function iniciarVigilancia() {
   }, 3000);
 }
 function detenerVigilancia() { if (vigilando) clearInterval(vigilando); vigilando = null; }
+/* ---- Dropbox: subida directa y verificada (PKCE: en el HTML no va ninguna clave secreta) ---- */
+const DBX_KEY = 'qcqoj7gx4u9uyke';
+const DBX_REDIRECT = location.origin + location.pathname;
+const DBX_CARPETA = '/pendientes';
+const dbxConectado = () => !!store.get('dbxRefresh', '');
+const b64url = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const sha256 = data => crypto.subtle.digest('SHA-256', data);
+let dbxAcceso = { token: '', vence: 0 };
+function pintarDbx(msg) {
+  const on = dbxConectado();
+  $('#dbxBtn').hidden = on; $('#dbxOff').hidden = !on;
+  $('#dbxMsg').textContent = msg || (on ? 'Dropbox conectado: «Emitir recibo» sube el archivo solo.' : 'Sin conectar: se trabaja como antes.');
+}
+async function dbxToken(params) {
+  const r = await fetch('https://api.dropboxapi.com/oauth2/token', { method: 'POST', body: new URLSearchParams({ client_id: DBX_KEY, ...params }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    if (j.error === 'invalid_grant' && params.grant_type === 'refresh_token') { store.set('dbxRefresh', ''); pintarDbx(); refresh(); }
+    throw new Error('Dropbox no autorizó. Conecta Dropbox otra vez.');
+  }
+  dbxAcceso = { token: j.access_token, vence: Date.now() + (j.expires_in - 120) * 1000 };
+  return j;
+}
+$('#dbxBtn').onclick = async () => {
+  const verifier = b64url(crypto.getRandomValues(new Uint8Array(48))), estado = b64url(crypto.getRandomValues(new Uint8Array(16)));
+  sessionStorage.setItem('dbxVerifier', verifier); sessionStorage.setItem('dbxState', estado);
+  const q = new URLSearchParams({ client_id: DBX_KEY, response_type: 'code', redirect_uri: DBX_REDIRECT, state: estado,
+    code_challenge: b64url(await sha256(new TextEncoder().encode(verifier))), code_challenge_method: 'S256', token_access_type: 'offline' });
+  location.href = 'https://www.dropbox.com/oauth2/authorize?' + q;
+};
+$('#dbxOff').onclick = () => { store.set('dbxRefresh', ''); dbxAcceso = { token: '', vence: 0 }; pintarDbx(); refresh(); };
+async function dbxRegreso() {
+  const q = new URLSearchParams(location.search), code = q.get('code');
+  if (!code || q.get('state') !== sessionStorage.getItem('dbxState')) return pintarDbx();
+  history.replaceState(null, '', location.pathname);
+  try {
+    const j = await dbxToken({ grant_type: 'authorization_code', code, redirect_uri: DBX_REDIRECT, code_verifier: sessionStorage.getItem('dbxVerifier') });
+    store.set('dbxRefresh', j.refresh_token); pintarDbx(); refresh(); toast('Dropbox conectado');
+  } catch (e) { pintarDbx(); dialog({ tipo: 'err', titulo: 'No se pudo conectar Dropbox', texto: e.message }); }
+}
+async function dbxHash(buf) {            // huella oficial de Dropbox: SHA-256 de los SHA-256 de bloques de 4 MB
+  const partes = [];
+  for (let i = 0; i < buf.byteLength; i += 4194304) partes.push(new Uint8Array(await sha256(buf.slice(i, i + 4194304))));
+  const todo = new Uint8Array(partes.length * 32); partes.forEach((p, i) => todo.set(p, i * 32));
+  return [...new Uint8Array(await sha256(todo))].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+async function dbxSubir(f) {
+  const buf = await f.arrayBuffer();
+  if (buf.byteLength < 1024) throw new Error('El archivo está vacío o incompleto. Vuelve a elegir el PDF.');
+  const hash = await dbxHash(buf);
+  const arg = JSON.stringify({ path: DBX_CARPETA + '/' + f.name, mode: 'overwrite', mute: true })
+    .replace(/[\u007f-\uffff]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+  let fallo;
+  for (let intento = 1; intento <= 3; intento++) {
+    try {
+      if (Date.now() >= dbxAcceso.vence) await dbxToken({ grant_type: 'refresh_token', refresh_token: store.get('dbxRefresh', '') });
+      const r = await fetch('https://content.dropboxapi.com/2/files/upload', { method: 'POST', body: buf,
+        headers: { Authorization: 'Bearer ' + dbxAcceso.token, 'Dropbox-API-Arg': arg, 'Content-Type': 'application/octet-stream' } });
+      if (!r.ok) { if (r.status === 401) dbxAcceso.vence = 0; throw new Error('Dropbox respondió ' + r.status); }
+      const j = await r.json();
+      if (j.size === buf.byteLength && j.content_hash === hash) return j;
+      throw new Error('El archivo llegó incompleto');
+    } catch (e) { fallo = e; if (!dbxConectado()) break; if (intento < 3) await new Promise(ok => setTimeout(ok, 2000 * intento)); }
+  }
+  throw fallo;
+}
+async function emitirPorDropbox() {
+  const boton = $('#dir'); boton.disabled = true; boton.textContent = 'Subiendo…';
+  try {
+    const f = await archivoFinal();
+    await dbxSubir(f);
+    guardarHist(true);
+    const h = store.get('hist', []), x = h.find(y => y.nombre === f.name);
+    if (x) { x.dbx = Date.now(); store.set('hist', h); }
+    dialog({ tipo: 'ok', titulo: 'Archivo enviado', texto: 'Llegó completo a Dropbox. En unos minutos se confirma aquí «En SharePoint ✓».' });
+    nuevo();
+  } catch (e) { dialog({ tipo: 'err', titulo: 'No se subió el archivo', texto: e.message + '. No se marcó como emitido; vuelve a intentar.' }); }
+  finally { boton.textContent = 'Emitir recibo'; boton.disabled = !listo(); }
+}
+async function dbxApi(ruta, cuerpo) {
+  if (Date.now() >= dbxAcceso.vence) await dbxToken({ grant_type: 'refresh_token', refresh_token: store.get('dbxRefresh', '') });
+  return fetch('https://api.dropboxapi.com/2/' + ruta, { method: 'POST', body: JSON.stringify(cuerpo),
+    headers: { Authorization: 'Bearer ' + dbxAcceso.token, 'Content-Type': 'application/json' } });
+}
+let revisando = false;
+const avisados = new Set();
+async function revisarConfirmaciones() {      // el flujo deja /confirmados/<nombre>.ok cuando el archivo ya está en SharePoint
+  if (revisando || !dbxConectado()) return;
+  revisando = true;
+  try {
+    for (const p of store.get('hist', []).filter(x => x.pend && x.dbx)) {
+      const path = '/confirmados/' + p.nombre + '.ok';
+      const r = await dbxApi('files/get_metadata', { path });
+      if (r.ok) {
+        const h = store.get('hist', []), x = h.find(y => y.nombre === p.nombre);
+        if (x) { x.pend = false; store.set('hist', h); }
+        pintarRecientes(); toast('Recibo ' + p.recibo + ': en SharePoint ✓');
+        await dbxApi('files/delete_v2', { path });
+      } else if (Date.now() - p.dbx > 600000 && !avisados.has(p.nombre)) {
+        avisados.add(p.nombre);
+        dialog({ tipo: 'warn', titulo: 'Recibo ' + p.recibo + ' sin confirmar', texto: 'Lleva más de 10 minutos sin llegar a SharePoint. Revisa el flujo «Dropbox a SharePoint».' });
+      }
+    }
+  } catch (e) {} finally { revisando = false; }
+}
+setInterval(revisarConfirmaciones, 20000);
+dbxRegreso().then(revisarConfirmaciones);
 $('#dir').onclick = async () => {
   if (!listo() || enviando) return;
   enviando = true;
   try {
     if (!(await confirmarDuplicado(null))) return;
+    if (dbxConectado()) { await emitirPorDropbox(); return; }
     try { $('#dir').textContent = state.formato === 'xlsx' ? 'Preparando el Excel…' : 'Emitir recibo'; await bajarArchivo(); }   // descarga el archivo (PDF o Excel) con el nombre del flujo
     catch (e) { dialog({ tipo: 'err', titulo: 'No se pudo preparar el Excel', texto: 'Detalle: ' + e.message + '. Puedes emitirlo en PDF mientras tanto.' }); return; }
     finally { $('#dir').textContent = 'Emitir recibo'; }
