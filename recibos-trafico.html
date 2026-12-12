@@ -1100,7 +1100,11 @@ function filaHist(x) {
   const p = partesNombre(x.nombre), li = el('li', 'row'), main = el('div', 'row-main'), side = el('div', 'row-side');
   main.append(el('b', '', 'Recibo ' + (p.recibo || x.recibo || '')), el('span', 'row-t', p.prov),
     el('span', 'row-m', [p.depto, p.bodega, p.tipo].filter(Boolean).join(' · ')));
-  if (x.pend) main.append(el('span', 'st wip', 'Por subir a SharePoint'));
+  if (x.pend && x.dbx) {
+    main.append(el('span', 'st wip', x.estado === 'perdido' ? 'No llegó: reintenta' : x.estado === 'dropbox' ? 'En Dropbox · esperando SharePoint…' : 'Comprobando…'));
+    const r = el('button', 'small mini', 'Reintentar envío'); r.type = 'button'; r.onclick = () => reintentar(x.nombre, r); side.append(r);
+  } else if (x.pend) main.append(el('span', 'st wip', 'Por subir a SharePoint'));
+  else if (x.dbx) main.append(el('span', 'st ok', 'En SharePoint ✓'));
   const t = el('time', '', horaDe(x.ts)); t.dateTime = new Date(x.ts).toISOString();
   const b = el('button', 'small mini', 'Copiar'); b.type = 'button'; b.onclick = () => copiar(x.nombre);
   side.append(t, b); li.append(main, side); return li;
@@ -1344,7 +1348,8 @@ async function emitirPorDropbox() {
     await dbxSubir(f);
     guardarHist(true);
     const h = store.get('hist', []), x = h.find(y => y.nombre === f.name);
-    if (x) { x.dbx = Date.now(); store.set('hist', h); }
+    if (x) { x.dbx = Date.now(); x.estado = 'dropbox'; store.set('hist', h); pintarRecientes(); }
+    try { await idb('readwrite', st => st.put(f, 'f:' + f.name)); } catch (e) {}   // copia local para poder reintentar
     dialog({ tipo: 'ok', titulo: 'Archivo enviado', texto: 'Llegó completo a Dropbox. En unos minutos se confirma aquí «En SharePoint ✓».' });
     nuevo();
   } catch (e) { dialog({ tipo: 'err', titulo: 'No se subió el archivo', texto: e.message + '. No se marcó como emitido; vuelve a intentar.' }); }
@@ -1357,26 +1362,62 @@ async function dbxApi(ruta, cuerpo) {
 }
 let revisando = false;
 const avisados = new Set();
-async function revisarConfirmaciones() {      // el flujo deja /confirmados/<nombre>.ok cuando el archivo ya está en SharePoint
+function marcar(nombre, cambios) {
+  const h = store.get('hist', []), x = h.find(y => y.nombre === nombre);
+  if (!x || Object.entries(cambios).every(([k, v]) => x[k] === v)) return;
+  Object.assign(x, cambios); store.set('hist', h); pintarRecientes();
+}
+async function existe(path) {
+  const r = await dbxApi('files/get_metadata', { path });
+  if (r.ok) return true;
+  if (r.status === 409) return false;
+  throw new Error('Dropbox respondió ' + r.status);
+}
+async function comprobar(p) {      // pendientes = falta el flujo · confirmados/.ok = ya está en SharePoint
+  const enCola = await existe(DBX_CARPETA + '/' + p.nombre), ok = '/confirmados/' + p.nombre + '.ok';
+  if (await existe(ok)) {
+    marcar(p.nombre, { pend: false }); toast('Recibo ' + p.recibo + ': en SharePoint ✓');
+    await dbxApi('files/delete_v2', { path: ok });
+    try { await idb('readwrite', st => st.delete('f:' + p.nombre)); } catch (e) {}
+    return 'listo';
+  }
+  const estado = enCola ? 'dropbox' : 'perdido';
+  marcar(p.nombre, { estado });
+  return estado;
+}
+async function revisarConfirmaciones() {
   if (revisando || !dbxConectado()) return;
   revisando = true;
   try {
     for (const p of store.get('hist', []).filter(x => x.pend && x.dbx)) {
-      const path = '/confirmados/' + p.nombre + '.ok';
-      const r = await dbxApi('files/get_metadata', { path });
-      if (r.ok) {
-        const h = store.get('hist', []), x = h.find(y => y.nombre === p.nombre);
-        if (x) { x.pend = false; store.set('hist', h); }
-        pintarRecientes(); toast('Recibo ' + p.recibo + ': en SharePoint ✓');
-        await dbxApi('files/delete_v2', { path });
-      } else if (Date.now() - p.dbx > 600000 && !avisados.has(p.nombre)) {
+      const estado = await comprobar(p);
+      if (estado !== 'listo' && Date.now() - p.dbx > 600000 && !avisados.has(p.nombre)) {
         avisados.add(p.nombre);
         dialog({ tipo: 'warn', titulo: 'Recibo ' + p.recibo + ' sin confirmar', texto: 'Lleva más de 10 minutos sin llegar a SharePoint. Revisa el flujo «Dropbox a SharePoint».' });
       }
     }
   } catch (e) {} finally { revisando = false; }
 }
-setInterval(revisarConfirmaciones, 20000);
+async function reintentar(nombre, boton) {
+  const p = store.get('hist', []).find(x => x.nombre === nombre);
+  if (!p) return;
+  if (!dbxConectado()) return dialog({ tipo: 'warn', titulo: 'Dropbox sin conectar', texto: 'Conéctalo en «Listas y ajustes».' });
+  boton.disabled = true; boton.textContent = 'Revisando…';
+  try {
+    const estado = await comprobar(p);
+    if (estado === 'dropbox') dialog({ tipo: 'info', titulo: 'El archivo está en Dropbox', texto: 'No hace falta subirlo otra vez: falta que el flujo lo pase a SharePoint. Si tarda más de 5 minutos, revisa que el flujo esté activado.' });
+    else if (estado === 'perdido') {
+      const f = await idb('readonly', st => st.get('f:' + nombre));
+      if (!f) dialog({ tipo: 'warn', titulo: 'Vuelve a elegir el PDF', texto: 'Este equipo no guardó una copia. Sube el PDF y, si pregunta, responde «No llegaron: emitir normal».' });
+      else {
+        await dbxSubir(f); marcar(nombre, { estado: 'dropbox', dbx: Date.now() }); avisados.delete(nombre);
+        toast('Archivo subido otra vez');
+      }
+    }
+  } catch (e) { dialog({ tipo: 'err', titulo: 'No se pudo reintentar', texto: e.message }); }
+  finally { boton.disabled = false; boton.textContent = 'Reintentar envío'; }
+}
+setInterval(revisarConfirmaciones, 10000);
 dbxRegreso().then(revisarConfirmaciones);
 $('#dir').onclick = async () => {
   if (!listo() || enviando) return;
