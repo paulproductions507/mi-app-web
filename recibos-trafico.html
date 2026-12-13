@@ -554,7 +554,7 @@ input[type=date]:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 .25
   <div class="wiz" style="width:min(100%,460px)" role="dialog" aria-modal="true" aria-label="¿Quién emite?">
     <div class="wiz-body">
       <h2 style="margin:6px 0 4px">¿Quién emite?</h2>
-      <p class="hint" style="margin:0 0 16px">Elige tu nombre. Se recuerda en este equipo y sale en el correo y en el historial.</p>
+      <p class="hint" style="margin:0 0 16px">Elige tu nombre y escribe tu PIN. Tu nombre sale en el correo y en el historial.</p>
       <label class="f"><span>Usuario</span><select id="usrSel"></select></label>
       <input type="text" id="usrOtro" placeholder="Nombre y apellido" maxlength="60" autocomplete="name" hidden>
       <button type="button" class="small mini" id="usrReset" style="margin-top:10px">Restablecer PIN del usuario elegido (administrador)</button>
@@ -1446,7 +1446,7 @@ $('#copy').onclick = () => copiar(buildName());
 $('#share').onclick = async () => {
   if (!usuario()) return abrirUsuario();
   if (!(await confirmarDuplicado(null))) return;
-  if (!(await exigirPin(usuario().nombre, 'Compartir recibo ' + state.recibo))) return;
+  if (!vigilarSesion()) return;
   try { await navigator.share({ files: [await archivoFinal()], title: buildName() }); guardarHist(); }
   catch (e) { if (e.name !== 'AbortError') dialog({ tipo: 'err', titulo: 'No se pudo compartir', texto: 'Vuelve a intentar.' }); }
 };
@@ -1659,7 +1659,7 @@ $('#dir').onclick = async () => {
   enviando = true;
   try {
     if (!(await confirmarDuplicado(null))) return;
-    if (!(await exigirPin(usuario().nombre, 'Emitir recibo ' + state.recibo))) return;
+    if (!vigilarSesion()) return;
     if (dbxConectado()) { await emitirPorDropbox(); return; }
     try { $('#dir').textContent = state.formato === 'xlsx' ? 'Preparando el Excel…' : 'Enviar notificación'; await bajarArchivo(); }   // descarga el archivo (PDF o Excel) con el nombre del flujo
     catch (e) { dialog({ tipo: 'err', titulo: 'No se pudo preparar el Excel', texto: 'Detalle: ' + e.message + '. Puedes emitirlo en PDF mientras tanto.' }); return; }
@@ -1905,12 +1905,29 @@ function pintarUsuario() {
   $('#msBtn').hidden = !AAD.clientId; $('#userBtn').textContent = u ? 'Cambiar' : 'Elegir mi nombre';
   $('#heroUser').textContent = u ? 'Emite como ' + u.nombre + (u.fuente === 'microsoft' ? ' (sesión de Microsoft).' : '.') + ' Se cambia en el último paso.' : 'Falta indicar quién emite.';
 }
+/* ---- Sesión: PIN al entrar; se cierra tras 1 hora sin actividad o al cerrar la ventana ---- */
+const INACTIVIDAD = 3600000;
+const leerSesion = () => { try { return JSON.parse(sessionStorage.getItem('recibosSesion')); } catch (e) { return null; } };
+function marcarSesion(nombre) { try { sessionStorage.setItem('recibosSesion', JSON.stringify({ nombre, visto: Date.now() })); } catch (e) {} }
+function cerrarSesion() { try { sessionStorage.removeItem('recibosSesion'); } catch (e) {} }
+function sesionValida() { const s = leerSesion(), u = usuario(); return !!(s && u && s.nombre === u.nombre && Date.now() - s.visto < INACTIVIDAD); }
+function vigilarSesion() {
+  if (sesionValida()) return true;
+  cerrarSesion(); if ($('#usrBack').hidden) abrirUsuario();
+  return false;
+}
+['pointerdown', 'keydown'].forEach(ev => addEventListener(ev, () => {
+  if (!$('#usrBack').hidden) return;
+  if (vigilarSesion()) marcarSesion(usuario().nombre);   // primero se comprueba: volver después de 1 hora no la renueva
+}, true));
+setInterval(vigilarSesion, 30000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) vigilarSesion(); });
 function abrirUsuario() {
   const u = usuario(), sel = $('#usrSel'); sel.textContent = '';
   const o0 = el('option', '', 'Elige tu nombre…'); o0.value = ''; sel.appendChild(o0);
   USUARIOS.forEach(n => { const o = el('option', '', n); o.value = n; sel.appendChild(o); });
   sel.value = u && USUARIOS.includes(u.nombre) ? u.nombre : ''; $('#usrOtro').hidden = true; $('#usrOtro').value = '';
-  $('#usrCancel').hidden = !u; $('#usrBack').hidden = false;
+  $('#usrCancel').hidden = !sesionValida(); $('#usrBack').hidden = false;
 }
 let msalApp = null;
 async function msLogin() {
@@ -1923,8 +1940,8 @@ $('#usrSel').onchange = () => { $('#usrOtro').hidden = $('#usrSel').value !== '_
 $('#usrOk').onclick = async () => {
   const n = $('#usrSel').value;
   if (!n) return toast('Elige tu nombre');
-  if (!(await exigirPin(n, 'Entrar como usuario'))) return;
-  fijarUsuario({ nombre: n, email: '', fuente: 'lista' }); $('#usrBack').hidden = true;
+  if (!(await exigirPin(n, 'Iniciar sesión'))) return;
+  fijarUsuario({ nombre: n, email: '', fuente: 'lista' }); marcarSesion(n); $('#usrBack').hidden = true;
 };
 
 /* ---- PIN de 6 dígitos: se guarda cifrado en Supabase y se comprueba allá (ver recibos_pin.sql) ---- */
@@ -2075,13 +2092,8 @@ function irPaso(n) {
   const b = $('.wiz-body'); if (b) b.scrollTop = 0;
   pintarPasos();
 }
-$('#iniciarBtn').onclick = async () => {
-  const u = usuario(); if (!u) return abrirUsuario();
-  try { if (await pinRpc('pin_estado', { p_usuario: u.nombre }) === 'nuevo' && !(await exigirPin(u.nombre, 'Crear PIN'))) return; }
-  catch (e) { return dialog({ tipo: 'err', titulo: 'No se pudo comprobar el PIN', texto: e.message }); }
-  nuevo(); irPaso(1);
-};
-$('#salirBtn').onclick = () => { store.set('usuario', null); pintarUsuario(); refresh(); abrirUsuario(); };
+$('#iniciarBtn').onclick = () => { if (!vigilarSesion()) return; nuevo(); irPaso(1); };
+$('#salirBtn').onclick = () => { cerrarSesion(); abrirUsuario(); };
 $('#wizX').onclick = nuevo;
 $('#next1').onclick = () => { if (state.file) irPaso(2); };
 $('#back2').onclick = () => irPaso(1);
@@ -2103,7 +2115,7 @@ function exportarCSV() {
 }
 
 /* ================= Inicio ================= */
-fillDeptos(); renderKv(); pintarRecientes(); refresh(); pintarDbx(); irPaso(0); pintarCola(); pintarUsuario(); cargarNube(); sincronizarNube(); srvPing(); if (!usuario()) abrirUsuario();
+fillDeptos(); renderKv(); pintarRecientes(); refresh(); pintarDbx(); irPaso(0); pintarCola(); pintarUsuario(); cargarNube(); sincronizarNube(); srvPing(); if (!sesionValida()) abrirUsuario();
 window.RT = { dialog, buscarCodigo, parseRecibo, detectDepto, buildName, limpiar, norm, listo, state, getListas: () => LISTAS };
 </script>
 </body>
