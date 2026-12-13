@@ -350,6 +350,7 @@ input[type=date]:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 .25
 .tbl th{position:sticky;top:0;z-index:1;background:var(--accent-soft);text-align:left;font-size:.72rem;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);padding:10px 12px;white-space:nowrap}
 .tbl td{padding:9px 12px;border-top:1px solid var(--line);vertical-align:middle}
 .tbl tr.dia td{background:var(--card);font-weight:700;font-size:.8rem;color:var(--muted);padding:14px 12px 6px;border-top:1px solid var(--line2)}
+.tbl td.cant{text-align:right;white-space:nowrap}
 .tbl td.num{font-weight:700;white-space:nowrap}
 .tbl td.acc{white-space:nowrap;text-align:right}
 
@@ -404,6 +405,7 @@ input[type=date]:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 .25
     <p>Sube el PDF, confirma los datos y envía la notificación a Compras. El archivo llega solo a SharePoint.</p>
     <p class="hint" id="heroDbx"></p>
     <p class="hint" id="heroUser"></p>
+<button type="button" class="small mini" id="salirBtn" style="margin:0 0 12px">Cerrar sesión / cambiar usuario</button>
   </div>
   <button type="button" class="primary big" id="iniciarBtn">Iniciar</button>
 </section>
@@ -534,6 +536,7 @@ input[type=date]:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 .25
         </div>
         <label class="dt"><span>Desde</span><input type="date" id="histDe"></label>
         <label class="dt"><span>Hasta</span><input type="date" id="histA"></label>
+        <button type="button" class="small" id="histOcultar" hidden>Ocultar pruebas</button>
         <div class="xmenu"><button type="button" class="small" id="histXls" disabled aria-haspopup="true">Descargar ▾</button>
           <div class="xpop" id="xlsMenu" hidden><button type="button" id="xlsX">Excel (.xlsx) con formato</button><button type="button" id="xlsC">CSV (texto simple)</button></div></div>
       </div>
@@ -1307,6 +1310,10 @@ function estadoHist(x) {
   if (x.dbx) return ['ok', 'En SharePoint ✓'];
   return ['', 'Emitido'];
 }
+function cantDe(nombre) { const m = / ~ CANT (\d+)-(\d+)/.exec(String(nombre || '')); return { items: m && +m[1] ? +m[1] : null, piezas: m && +m[2] ? +m[2] : null }; }
+const miles = n => n == null ? '-' : n.toLocaleString('en-US');
+const totalDe = (lista, k) => lista.reduce((s, x) => s + (cantDe(x.nombre)[k] || 0), 0);
+const oculto = x => (store.get('ocultos', []) || []).includes(x.nombre);
 function filtrosHist() {
   const h = listaHist(), q = norm($('#histQ').value), terms = q ? q.split(' ') : [];
   const de = $('#histDe').value ? new Date($('#histDe').value + 'T00:00:00').getTime() : 0;
@@ -1318,14 +1325,16 @@ function pintarHist() {
   const { h, res, hay } = filtrosHist();
   $('#histClr').hidden = !$('#histQ').value;
   $('#histCount').textContent = !h.length ? '' : hay ? res.length + ' de ' + h.length + ' recibos' : h.length + (h.length === 1 ? ' recibo ' : ' recibos ') + origenHist();
+  if (res.length) $('#histCount').textContent += ' · Ítems: ' + miles(totalDe(res, 'items')) + ' · Piezas: ' + miles(totalDe(res, 'piezas'));
   $('#histXls').disabled = !res.length;
+  $('#histOcultar').hidden = (usuario() || {}).nombre !== 'Paul Rovira' || !h.some(esPrueba);
   const box = $('#histList'); box.textContent = '';
   if (!res.length) {
     box.appendChild(el('p', 'empty', !h.length ? 'El historial se llena a medida que envías recibos.' : 'Ningún recibo coincide con el filtro. Prueba con el número, parte del proveedor u otras fechas.'));
     return;
   }
   const wrap = el('div', 'tabla'), t = el('table', 'tbl'), hd = el('thead'), tr0 = el('tr');
-  ['Hora', 'Recibo', 'Proveedor', 'Departamento', 'Bodega', 'Tipo', 'Emitido por', 'Estado', ''].forEach(c => tr0.appendChild(el('th', '', c)));
+  ['Hora', 'Recibo', 'Proveedor', 'Departamento', 'Bodega', 'Tipo', 'Ítems', 'Piezas', 'Emitido por', 'Estado', ''].forEach(c => tr0.appendChild(el('th', '', c)));
   hd.appendChild(tr0); t.appendChild(hd);
   const tb = el('tbody'); let last = '';
   res.forEach(x => {
@@ -1333,10 +1342,10 @@ function pintarHist() {
     if (d !== last) {
       last = d;
       const g = el('tr', 'dia'), c = el('td', '', d === 'Hoy' || d === 'Ayer' ? d + ' · ' + new Date(x.ts).toLocaleDateString('es-PA', { day: 'numeric', month: 'long', year: 'numeric' }) : d);
-      c.colSpan = 9; g.appendChild(c); tb.appendChild(g);
+      c.colSpan = 11; g.appendChild(c); tb.appendChild(g);
     }
     const p = partesNombre(x.nombre), tr = el('tr');
-    tr.append(el('td', '', horaDe(x.ts)), el('td', 'num', p.recibo || x.recibo || ''), el('td', '', p.prov), el('td', '', p.depto), el('td', '', p.bodega), el('td', '', p.tipo), el('td', '', x.usuario || usuarioDe(x.nombre)));
+    tr.append(el('td', '', horaDe(x.ts)), el('td', 'num', p.recibo || x.recibo || ''), el('td', '', p.prov), el('td', '', p.depto), el('td', '', p.bodega), el('td', '', p.tipo), el('td', 'cant', miles(cantDe(x.nombre).items)), el('td', 'cant', miles(cantDe(x.nombre).piezas)), el('td', '', x.usuario || usuarioDe(x.nombre)));
     const st = el('td'); st.appendChild(insignia(x)); tr.appendChild(st);
     const ac = el('td', 'acc');
     if (x.local && x.pend && x.dbx) { const r = el('button', 'small mini', 'Reintentar envío'); r.type = 'button'; r.onclick = () => reintentar(x.nombre, r); ac.appendChild(r); }
@@ -1346,7 +1355,7 @@ function pintarHist() {
   t.appendChild(tb); wrap.appendChild(t); box.appendChild(wrap);
 }
 function pintarRecientes() {
-  const h = store.get('hist', []), hoy = h.filter(x => diaDe(x.ts) === 'Hoy');
+  const h = store.get('hist', []).filter(x => !oculto(x)), hoy = h.filter(x => diaDe(x.ts) === 'Hoy');
   $('#nHoy').textContent = hoy.length; $('#nHist').textContent = h.length; $('#nHistBtn').textContent = h.length;
   const ul = $('#hoy'); ul.textContent = '';
   if (!hoy.length) { const li = el('li'); li.appendChild(el('p', 'empty', 'Todavía no has emitido recibos hoy.')); ul.appendChild(li); }
@@ -1360,6 +1369,18 @@ function setHist(abierto) {
 $('#histToggle').onclick = () => setHist($('#histBody').hidden);
 $('#histBtn').onclick = () => { setHist(true); $('#pHist').scrollIntoView({ behavior: 'smooth', block: 'start' }); setTimeout(() => $('#histQ').focus({ preventScroll: true }), 350); };
 $('#histQ').oninput = pintarHist;
+const esPrueba = x => String(x.nombre).split(' ~ ')[2] === 'PRUEBA';
+$('#histOcultar').onclick = async () => {
+  const lista = listaHist().filter(esPrueba).map(x => x.nombre);
+  if (!lista.length) return;
+  const pin = await pedirPin('Ocultar ' + lista.length + (lista.length === 1 ? ' recibo' : ' recibos') + ' de PRUEBA', 'Escribe tu PIN de administrador. Dejan de verse en todos los equipos.', false);
+  if (!pin) return;
+  try {
+    const v = await pinRpc('recibos_ocultar', { p_admin_pin: pin, p_archivos: lista });
+    if (v !== 'ok') return dialog({ tipo: 'err', titulo: 'No se ocultaron', texto: v === 'mal' ? 'PIN incorrecto.' : v === 'bloqueado' ? PIN_BLOQ : 'Primero crea tu PIN.' });
+    store.set('ocultos', [...store.get('ocultos', []), ...lista]); pintarRecientes(); toast('Recibos de prueba ocultos');
+  } catch (e) { dialog({ tipo: 'err', titulo: 'No se ocultaron', texto: e.message.replace('recibos_pin.sql', 'recibos_ocultar.sql') }); }
+};
 $('#histClr').onclick = () => { $('#histQ').value = ''; pintarHist(); $('#histQ').focus(); };
 $('#histQ').onkeydown = e => { if (e.key === 'Escape' && $('#histQ').value) { e.stopPropagation(); $('#histQ').value = ''; pintarHist(); } };
 function guardarHist(pend) {
@@ -1777,13 +1798,13 @@ async function exportarXLSX() {
     if (!window.ExcelJS) await loadScript('https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js');
     const wb = new ExcelJS.Workbook(); wb.creator = 'Recibos · Tráfico';
     const ws = wb.addWorksheet('Recibos', { views: [{ state: 'frozen', ySplit: 4, showGridLines: false }] });
-    const cab = [['Fecha', 12], ['Hora', 9], ['Recibo', 11], ['Proveedor', 42], ['Departamento', 24], ['Bodega', 14], ['Tipo', 12], ['Comprador', 12], ['Asistentes', 12], ['Emitido por', 22], ['Estado', 26]];
+    const cab = [['Fecha', 12], ['Hora', 9], ['Recibo', 11], ['Proveedor', 42], ['Departamento', 24], ['Bodega', 14], ['Tipo', 12], ['Ítems', 9], ['Piezas', 11], ['Comprador', 12], ['Asistentes', 12], ['Emitido por', 22], ['Estado', 26]];
     cab.forEach(([, w], i) => { ws.getColumn(i + 1).width = w; });
     const lado = { style: 'thin', color: { argb: 'FFD5E3E8' } }, borde = { top: lado, bottom: lado, left: lado, right: lado };
-    ws.mergeCells('A1:K1'); const t = ws.getCell('A1'); t.value = 'HISTORIAL DE RECIBOS COMPLETADOS';
+    ws.mergeCells('A1:M1'); const t = ws.getCell('A1'); t.value = 'HISTORIAL DE RECIBOS COMPLETADOS';
     t.font = { name: 'Calibri', size: 16, bold: true, color: { argb: 'FFFFFFFF' } }; t.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
     t.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0D6F88' } }; ws.getRow(1).height = 32;
-    ws.mergeCells('A2:K2'); const s = ws.getCell('A2');
+    ws.mergeCells('A2:M2'); const s = ws.getCell('A2');
     s.value = 'Grupo Primavera Holding · Departamento de Tráfico · ' + res.length + (res.length === 1 ? ' recibo' : ' recibos') + ' · generado el ' + new Date().toLocaleString('es-PA');
     s.font = { name: 'Calibri', size: 10, italic: true, color: { argb: 'FF5A6A70' } }; s.alignment = { vertical: 'middle', indent: 1 }; ws.getRow(2).height = 20;
     const hr = ws.getRow(4); hr.height = 26;
@@ -1797,16 +1818,19 @@ async function exportarXLSX() {
     res.forEach((x, i) => {
       const sp = String(x.nombre).replace(/\.(pdf|xlsx)$/i, '').split(' ~ '), d = new Date(x.ts), [cls, est] = estadoHist(x), r = ws.getRow(5 + i);
       const vals = [new Date(d.getFullYear(), d.getMonth(), d.getDate()), d.toLocaleTimeString('es-PA', { hour: '2-digit', minute: '2-digit' }), Number((sp[0] || '').replace(/\D/g, '')) || (sp[0] || '').replace(/^RECIBO\s*/i, ''),
-        sp[1] || '', sp[2] || '', BOD[sp[3]] || sp[3] || '', TIP[sp[4]] || sp[4] || '', sp[5] === 'SI' ? 'Sí' : 'No', sp[6] === 'SI' ? 'Sí' : 'No', x.usuario || usuarioDe(x.nombre), est.replace(' ✓', '')];
+        sp[1] || '', sp[2] || '', BOD[sp[3]] || sp[3] || '', TIP[sp[4]] || sp[4] || '', cantDe(x.nombre).items, cantDe(x.nombre).piezas, sp[5] === 'SI' ? 'Sí' : 'No', sp[6] === 'SI' ? 'Sí' : 'No', x.usuario || usuarioDe(x.nombre), est.replace(' ✓', '')];
       vals.forEach((v, j) => {
         const c = r.getCell(j + 1); c.value = v; c.border = borde;
-        c.font = { name: 'Calibri', size: 10, bold: j === 2, color: { argb: j === 10 ? (cls === 'ok' ? 'FF107E3E' : cls === 'wip' ? 'FF8A4B08' : 'FF444444') : 'FF222222' } };
-        c.alignment = { vertical: 'middle', horizontal: j === 3 || j === 4 || j === 9 ? 'left' : 'center', wrapText: j === 3 };
+        c.font = { name: 'Calibri', size: 10, bold: j === 2, color: { argb: j === 12 ? (cls === 'ok' ? 'FF107E3E' : cls === 'wip' ? 'FF8A4B08' : 'FF444444') : 'FF222222' } };
+        c.alignment = { vertical: 'middle', horizontal: j === 3 || j === 4 || j === 11 ? 'left' : 'center', wrapText: j === 3 };
         if (i % 2) c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF2F8FA' } };
       });
-      r.getCell(1).numFmt = 'dd/mm/yyyy'; r.height = 20;
+      r.getCell(1).numFmt = 'dd/mm/yyyy'; r.getCell(8).numFmt = r.getCell(9).numFmt = '#,##0'; r.height = 20;
     });
-    ws.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4 + res.length, column: 11 } };
+    ws.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4 + res.length, column: 13 } };
+    const tr = ws.getRow(6 + res.length);   // totales (una fila en blanco antes, para que el filtro no la tome)
+    tr.getCell(7).value = 'TOTAL'; tr.getCell(8).value = totalDe(res, 'items'); tr.getCell(9).value = totalDe(res, 'piezas');
+    [7, 8, 9].forEach(i => { const c = tr.getCell(i); c.font = { name: 'Calibri', size: 11, bold: true }; c.border = borde; c.alignment = { horizontal: 'center' }; c.numFmt = '#,##0'; });
     ws.pageSetup = { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
     const z = n => String(n).padStart(2, '0'), h = new Date();
     descargar('historial_recibos_' + h.getFullYear() + z(h.getMonth() + 1) + z(h.getDate()) + '.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', await wb.xlsx.writeBuffer());
@@ -2006,15 +2030,17 @@ async function cargarNube() {
     const r = await fetch(NUBE + '?select=*&order=emitido_en.desc&limit=2000', { headers: sbH() });
     if (!r.ok) throw new Error('nube ' + r.status);
     nubeRows = await r.json(); nubeError = false;
+    const o = await fetch(SB_URL + '/rest/v1/recibos_ocultos?select=archivo&limit=5000', { headers: sbH() }).catch(() => null);
+    if (o && o.ok) store.set('ocultos', (await o.json()).map(x => x.archivo));
   } catch (e) { nubeError = true; }
-  pintarHist();
+  pintarRecientes();
 }
 function listaHist() {
   const m = new Map();
   (nubeRows || []).forEach(r => { const t = Date.parse(r.emitido_en), pend = r.estado !== 'sharepoint';
     m.set(r.archivo, { recibo: r.recibo, nombre: r.archivo, ts: t, pend, dbx: r.estado === 'manual' ? 0 : t, estado: r.estado, usuario: r.usuario }); });
   store.get('hist', []).forEach(x => { const c = m.get(x.nombre); m.set(x.nombre, Object.assign({}, c || {}, x, { local: true, usuario: x.usuario || (c && c.usuario) || '' })); });
-  return [...m.values()].sort((a, b) => b.ts - a.ts);
+  return [...m.values()].filter(x => !oculto(x)).sort((a, b) => b.ts - a.ts);
 }
 const origenHist = () => nubeRows ? 'en la nube' : nubeError ? 'solo de este equipo (sin conexión a la nube)' : 'de este equipo';
 setInterval(cargarNube, 60000); setInterval(sincronizarNube, 30000); window.addEventListener('online', sincronizarNube);
@@ -2049,7 +2075,13 @@ function irPaso(n) {
   const b = $('.wiz-body'); if (b) b.scrollTop = 0;
   pintarPasos();
 }
-$('#iniciarBtn').onclick = () => { nuevo(); irPaso(1); };
+$('#iniciarBtn').onclick = async () => {
+  const u = usuario(); if (!u) return abrirUsuario();
+  try { if (await pinRpc('pin_estado', { p_usuario: u.nombre }) === 'nuevo' && !(await exigirPin(u.nombre, 'Crear PIN'))) return; }
+  catch (e) { return dialog({ tipo: 'err', titulo: 'No se pudo comprobar el PIN', texto: e.message }); }
+  nuevo(); irPaso(1);
+};
+$('#salirBtn').onclick = () => { store.set('usuario', null); pintarUsuario(); refresh(); abrirUsuario(); };
 $('#wizX').onclick = nuevo;
 $('#next1').onclick = () => { if (state.file) irPaso(2); };
 $('#back2').onclick = () => irPaso(1);
@@ -2063,9 +2095,9 @@ function exportarCSV() {
   const filas = res.map(x => {
     const s = String(x.nombre).replace(/\.(pdf|xlsx)$/i, '').split(' ~ '), d = new Date(x.ts), e = estadoHist(x)[1].replace(' ✓', '');
     return [d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()), z(d.getHours()) + ':' + z(d.getMinutes()), (s[0] || '').replace(/^RECIBO\s*/i, ''),
-      s[1] || '', s[2] || '', s[3] || '', s[4] || '', s[5] || '', s[6] || '', x.usuario || usuarioDe(x.nombre), e, x.nombre].map(q).join(',');
+      s[1] || '', s[2] || '', s[3] || '', s[4] || '', miles(cantDe(x.nombre).items), miles(cantDe(x.nombre).piezas), s[5] || '', s[6] || '', x.usuario || usuarioDe(x.nombre), e, x.nombre].map(q).join(',');
   });
-  const cab = ['Fecha', 'Hora', 'Recibo', 'Proveedor', 'Departamento', 'Bodega', 'Tipo', 'Comprador', 'Asistentes', 'Emitido por', 'Estado', 'Archivo'].map(q).join(',');
+  const cab = ['Fecha', 'Hora', 'Recibo', 'Proveedor', 'Departamento', 'Bodega', 'Tipo', 'Ítems', 'Piezas', 'Comprador', 'Asistentes', 'Emitido por', 'Estado', 'Archivo'].map(q).join(',');
   const hoy = new Date();
   descargar('historial_recibos_' + hoy.getFullYear() + z(hoy.getMonth() + 1) + z(hoy.getDate()) + '.csv', 'text/csv;charset=utf-8', '\ufeffsep=,\r\n' + [cab, ...filas].join('\r\n'));
 }
