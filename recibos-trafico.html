@@ -103,6 +103,8 @@ main{max-width:1400px;margin:0 auto;padding:26px 24px calc(56px + env(safe-area-
 .esperando{display:flex;align-items:center;gap:10px;margin:0 0 8px}.esperando .pulse{display:inline-flex;gap:5px}.esperando .pulse i{width:9px;height:9px;border-radius:50%;background:var(--accent);animation:espera 1.2s ease-in-out infinite}.esperando .pulse i:nth-child(2){animation-delay:.2s}.esperando .pulse i:nth-child(3){animation-delay:.4s}
 @keyframes espera{0%,80%,100%{opacity:.25;transform:translateX(0) scale(.8)}40%{opacity:1;transform:translateX(5px) scale(1.15)}}
 @media (prefers-reduced-motion:reduce){.esperando .pulse i{animation:none;opacity:.7}}
+#pin1,#pin2{display:block;width:100%;min-height:48px;box-sizing:border-box;font:inherit;font-size:1.3rem;letter-spacing:.3em;text-align:center;border:1px solid var(--line2);border-radius:var(--r-s);background:var(--card);color:inherit}#pin2[hidden]{display:none}
+.pts{display:inline-flex;gap:3px;margin-left:8px}.pts i{width:6px;height:6px;border-radius:50%;background:currentColor;animation:espera 1.2s ease-in-out infinite}.pts i:nth-child(2){animation-delay:.15s}.pts i:nth-child(3){animation-delay:.3s}
 .espera code{word-break:break-all}.espera details{margin-top:10px}
 .espera{border:1.5px solid var(--accent);background:var(--accent-soft);border-radius:14px;padding:14px 16px;margin-top:8px}.espera p{margin:0 0 6px}
 .card{position:relative;background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:20px 18px;margin:0 0 16px;box-shadow:var(--shadow);animation:rise .5s cubic-bezier(.2,.8,.2,1) both}
@@ -552,7 +554,21 @@ input[type=date]:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 .25
       <p class="hint" style="margin:0 0 16px">Elige tu nombre. Se recuerda en este equipo y sale en el correo y en el historial.</p>
       <label class="f"><span>Usuario</span><select id="usrSel"></select></label>
       <input type="text" id="usrOtro" placeholder="Nombre y apellido" maxlength="60" autocomplete="name" hidden>
+      <button type="button" class="small mini" id="usrReset" style="margin-top:10px">Restablecer PIN del usuario elegido (administrador)</button>
       <div class="wiz-nav"><button type="button" id="usrCancel" hidden>Cancelar</button><button type="button" class="primary" id="usrOk">Confirmar</button></div>
+    </div>
+  </div>
+</div>
+
+<div class="wiz-back" id="pinBack" hidden style="z-index:60">
+  <div class="wiz" style="width:min(100%,420px)" role="dialog" aria-modal="true" aria-labelledby="pinT">
+    <div class="wiz-body">
+      <h2 id="pinT" style="margin:6px 0 4px"></h2>
+      <p class="hint" id="pinX" style="margin:0 0 14px"></p>
+      <input type="password" id="pin1" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="PIN de 6 dígitos" aria-label="PIN de 6 dígitos">
+      <input type="password" id="pin2" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="Repite el PIN" aria-label="Repite el PIN" style="margin-top:10px">
+      <p class="hint bad" id="pinErr" role="alert" style="margin:8px 0 0"></p>
+      <div class="wiz-nav"><button type="button" id="pinNo">Cancelar</button><button type="button" class="primary" id="pinOk">Aceptar</button></div>
     </div>
   </div>
 </div>
@@ -1242,15 +1258,20 @@ function partesNombre(n) {
   return { recibo: (p[0] || '').replace(/^RECIBO\s*/i, ''), prov: p[1] || '', depto: p[2] || '', bodega: p[3] || '', tipo: p[4] || '' };
 }
 function el(tag, cls, txt) { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; }
+function insignia(x) {   // estado con los 3 puntos mientras algo sigue en curso
+  const [c, t] = estadoHist(x), s = el('span', 'st ' + c, t);
+  if (x.mail === 'espera' || (x.pend && x.dbx && x.estado !== 'perdido')) { const p = el('span', 'pts'); p.innerHTML = '<i></i><i></i><i></i>'; p.setAttribute('aria-hidden', 'true'); s.appendChild(p); }
+  return s;
+}
 function filaHist(x) {
   const p = partesNombre(x.nombre), li = el('li', 'row'), main = el('div', 'row-main'), side = el('div', 'row-side');
   main.append(el('b', '', 'Recibo ' + (p.recibo || x.recibo || '')), el('span', 'row-t', p.prov),
     el('span', 'row-m', [p.depto, p.bodega, p.tipo].filter(Boolean).join(' · ')));
   if (x.pend && x.dbx) {
-    main.append(el('span', 'st wip', x.estado === 'perdido' ? 'No llegó: reintenta' : x.estado === 'dropbox' ? 'En Dropbox · esperando SharePoint…' : 'Comprobando…'));
+    main.append(insignia(x));
     const r = el('button', 'small mini', 'Reintentar envío'); r.type = 'button'; r.onclick = () => reintentar(x.nombre, r); side.append(r);
   } else if (x.pend) main.append(el('span', 'st wip', 'Por subir a SharePoint'));
-  else if (x.dbx) { const [c, t] = estadoHist(x); main.append(el('span', 'st ' + c, t)); }
+  else if (x.dbx) main.append(insignia(x));
   const t = el('time', '', horaDe(x.ts)); t.dateTime = new Date(x.ts).toISOString();
   const b = el('button', 'small mini', 'Copiar'); b.type = 'button'; b.onclick = () => copiar(x.nombre);
   side.append(t, b); li.append(main, side); return li;
@@ -1314,9 +1335,9 @@ function pintarHist() {
       const g = el('tr', 'dia'), c = el('td', '', d === 'Hoy' || d === 'Ayer' ? d + ' · ' + new Date(x.ts).toLocaleDateString('es-PA', { day: 'numeric', month: 'long', year: 'numeric' }) : d);
       c.colSpan = 9; g.appendChild(c); tb.appendChild(g);
     }
-    const p = partesNombre(x.nombre), [cls, txt] = estadoHist(x), tr = el('tr');
+    const p = partesNombre(x.nombre), tr = el('tr');
     tr.append(el('td', '', horaDe(x.ts)), el('td', 'num', p.recibo || x.recibo || ''), el('td', '', p.prov), el('td', '', p.depto), el('td', '', p.bodega), el('td', '', p.tipo), el('td', '', x.usuario || usuarioDe(x.nombre)));
-    const st = el('td'); st.appendChild(el('span', 'st ' + cls, txt)); tr.appendChild(st);
+    const st = el('td'); st.appendChild(insignia(x)); tr.appendChild(st);
     const ac = el('td', 'acc');
     if (x.local && x.pend && x.dbx) { const r = el('button', 'small mini', 'Reintentar envío'); r.type = 'button'; r.onclick = () => reintentar(x.nombre, r); ac.appendChild(r); }
     const b = el('button', 'small mini', 'Copiar'); b.type = 'button'; b.onclick = () => copiar(x.nombre); ac.append(' ', b);
@@ -1402,7 +1423,9 @@ async function bajarArchivo() {
 }
 $('#copy').onclick = () => copiar(buildName());
 $('#share').onclick = async () => {
+  if (!usuario()) return abrirUsuario();
   if (!(await confirmarDuplicado(null))) return;
+  if (!(await exigirPin(usuario().nombre, 'Compartir recibo ' + state.recibo))) return;
   try { await navigator.share({ files: [await archivoFinal()], title: buildName() }); guardarHist(); }
   catch (e) { if (e.name !== 'AbortError') dialog({ tipo: 'err', titulo: 'No se pudo compartir', texto: 'Vuelve a intentar.' }); }
 };
@@ -1615,6 +1638,7 @@ $('#dir').onclick = async () => {
   enviando = true;
   try {
     if (!(await confirmarDuplicado(null))) return;
+    if (!(await exigirPin(usuario().nombre, 'Emitir recibo ' + state.recibo))) return;
     if (dbxConectado()) { await emitirPorDropbox(); return; }
     try { $('#dir').textContent = state.formato === 'xlsx' ? 'Preparando el Excel…' : 'Enviar notificación'; await bajarArchivo(); }   // descarga el archivo (PDF o Excel) con el nombre del flujo
     catch (e) { dialog({ tipo: 'err', titulo: 'No se pudo preparar el Excel', texto: 'Detalle: ' + e.message + '. Puedes emitirlo en PDF mientras tanto.' }); return; }
@@ -1799,10 +1823,10 @@ const haceCuanto = ts => { const m = Math.floor((Date.now() - ts) / 60000); retu
 function pintarCola() {
   const box = $('#cola'); if (!box) return;
   box.textContent = '';
-  store.get('hist', []).filter(x => x.pend && x.dbx && Date.now() - x.dbx < 86400000).slice(0, 5).forEach(x => {
+  store.get('hist', []).filter(x => ((x.pend && x.dbx) || x.mail === 'espera') && Date.now() - x.dbx < 86400000).slice(0, 5).forEach(x => {
     const p = partesNombre(x.nombre), perdido = x.estado === 'perdido', c = el('div', 'nota' + (perdido ? ' bad' : '')), ic = el('span', 'nota-ico'), tx = el('div', 'nota-tx');
     if (perdido) ic.textContent = '!'; else ic.innerHTML = '<i></i><i></i><i></i>';
-    tx.append(el('b', '', 'Recibo ' + (p.recibo || x.recibo)), el('span', '', perdido ? 'No llegó a Dropbox: reintenta el envío' : 'Enviando a SharePoint · ' + haceCuanto(x.dbx)), el('small', '', p.prov));
+    tx.append(el('b', '', 'Recibo ' + (p.recibo || x.recibo)), el('span', '', perdido ? 'No llegó a Dropbox: reintenta el envío' : x.mail === 'espera' ? 'En SharePoint ✓ · enviando correo · ' + haceCuanto(x.mailDesde) : 'Enviando a SharePoint · ' + haceCuanto(x.dbx)), el('small', '', p.prov));
     c.append(ic, tx);
     if (perdido) { const r = el('button', 'small mini', 'Reintentar'); r.type = 'button'; r.onclick = () => reintentar(x.nombre, r); c.appendChild(r); }
     box.appendChild(c);
@@ -1861,7 +1885,6 @@ function abrirUsuario() {
   const u = usuario(), sel = $('#usrSel'); sel.textContent = '';
   const o0 = el('option', '', 'Elige tu nombre…'); o0.value = ''; sel.appendChild(o0);
   USUARIOS.forEach(n => { const o = el('option', '', n); o.value = n; sel.appendChild(o); });
-  const ot = el('option', '', 'Otro (escribir)…'); ot.value = '__otro'; sel.appendChild(ot);
   sel.value = u && USUARIOS.includes(u.nombre) ? u.nombre : ''; $('#usrOtro').hidden = true; $('#usrOtro').value = '';
   $('#usrCancel').hidden = !u; $('#usrBack').hidden = false;
 }
@@ -1873,10 +1896,74 @@ async function msLogin() {
   fijarUsuario({ nombre: nombreSeguro(r.account.name), email: r.account.username || '', fuente: 'microsoft' });
 }
 $('#usrSel').onchange = () => { $('#usrOtro').hidden = $('#usrSel').value !== '__otro'; if (!$('#usrOtro').hidden) $('#usrOtro').focus(); };
-$('#usrOk').onclick = () => {
-  const n = $('#usrSel').value === '__otro' ? nombreSeguro($('#usrOtro').value) : $('#usrSel').value;
-  if (!n || n.length < 3) return toast('Elige tu nombre');
+$('#usrOk').onclick = async () => {
+  const n = $('#usrSel').value;
+  if (!n) return toast('Elige tu nombre');
+  if (!(await exigirPin(n, 'Entrar como usuario'))) return;
   fijarUsuario({ nombre: n, email: '', fuente: 'lista' }); $('#usrBack').hidden = true;
+};
+
+/* ---- PIN de 6 dígitos: se guarda cifrado en Supabase y se comprueba allá (ver recibos_pin.sql) ---- */
+async function pinRpc(fn, datos) {
+  const r = await fetch(SB_URL + '/rest/v1/rpc/' + fn, { method: 'POST', headers: { apikey: SB_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(datos) });
+  if (!r.ok) throw new Error(r.status === 404 ? 'Falta correr recibos_pin.sql en Supabase' : 'Supabase respondió ' + r.status);
+  return r.json();
+}
+let pinRes = null;
+function pinCerrar(v) { $('#pinBack').hidden = true; $('#pin1').value = $('#pin2').value = ''; if (pinRes) { const f = pinRes; pinRes = null; f(v); } }
+function pedirPin(titulo, texto, doble, error) {
+  return new Promise(res => {
+    pinRes = res; $('#pinT').textContent = titulo; $('#pinX').textContent = texto; $('#pinErr').textContent = error || '';
+    $('#pin2').hidden = !doble; $('#pinBack').hidden = false; $('#pin1').focus();
+  });
+}
+function pinAceptar() {
+  const a = $('#pin1').value;
+  if (!/^\d{6}$/.test(a)) return void ($('#pinErr').textContent = 'El PIN son 6 números.');
+  if (!$('#pin2').hidden && a !== $('#pin2').value) return void ($('#pinErr').textContent = 'Los dos PIN no coinciden.');
+  pinCerrar(a);
+}
+$('#pinOk').onclick = pinAceptar;
+$('#pinNo').onclick = () => pinCerrar(null);
+$('#pinBack').addEventListener('keydown', e => {
+  e.stopPropagation();
+  if (e.key === 'Enter' && e.target.id !== 'pinNo') { e.preventDefault(); pinAceptar(); }
+  if (e.key === 'Escape') pinCerrar(null);
+});
+const PIN_BLOQ = 'Demasiados intentos. Espera 15 minutos o pide al administrador que restablezca el PIN.';
+let pinOcupado = false;
+async function exigirPin(nombre, detalle) {
+  if (pinOcupado) return false;
+  pinOcupado = true;
+  try {
+    let estado = await pinRpc('pin_estado', { p_usuario: nombre }), error = '';
+    for (;;) {
+      const nuevoPin = estado === 'nuevo';
+      const pin = await pedirPin(nuevoPin ? 'Crea tu PIN' : 'Escribe tu PIN', nombre + (nuevoPin ? ': es la primera vez. Elige 6 números que solo tú sepas.' : ' · ' + detalle), nuevoPin, error);
+      if (!pin) return false;
+      if (nuevoPin) {
+        const c = await pinRpc('pin_crear', { p_usuario: nombre, p_pin: pin });
+        if (c !== 'ok') { estado = 'existe'; error = 'Ese usuario ya tiene PIN.'; continue; }
+      }
+      const v = await pinRpc('pin_verificar', { p_usuario: nombre, p_pin: pin, p_detalle: detalle });
+      if (v === 'ok') return true;
+      if (v === 'bloqueado') { dialog({ tipo: 'err', titulo: 'PIN bloqueado', texto: PIN_BLOQ }); return false; }
+      estado = v === 'nuevo' ? 'nuevo' : 'existe'; error = v === 'mal' ? 'PIN incorrecto.' : '';
+    }
+  } catch (e) { dialog({ tipo: 'err', titulo: 'No se pudo comprobar el PIN', texto: e.message + '. No se envió nada.' }); return false; }
+  finally { pinOcupado = false; }
+}
+$('#usrReset').onclick = async () => {
+  const n = $('#usrSel').value;
+  if (!n) return toast('Elige el usuario');
+  if (n === 'Paul Rovira') return dialog({ tipo: 'info', titulo: 'PIN del administrador', texto: 'Se restablece desde Supabase (última parte de recibos_pin.sql).' });
+  const pin = await pedirPin('Restablecer PIN de ' + n, 'Escribe el PIN del administrador (Paul Rovira).', false);
+  if (!pin) return;
+  try {
+    const v = await pinRpc('pin_restablecer', { p_admin_pin: pin, p_usuario: n });
+    dialog(v === 'ok' ? { tipo: 'ok', titulo: 'PIN restablecido', texto: n + ' creará uno nuevo la próxima vez.' }
+      : { tipo: 'err', titulo: 'No se restableció', texto: v === 'mal' ? 'PIN de administrador incorrecto.' : v === 'bloqueado' ? PIN_BLOQ : 'El administrador todavía no ha creado su PIN.' });
+  } catch (e) { dialog({ tipo: 'err', titulo: 'No se restableció', texto: e.message }); }
 };
 $('#usrCancel').onclick = () => { $('#usrBack').hidden = true; };
 $('#userBtn').onclick = abrirUsuario;
