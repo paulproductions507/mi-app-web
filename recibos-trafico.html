@@ -1082,6 +1082,25 @@ async function extraerItems(file) {
   return out;
 }
 
+/* Ítems (líneas de producto) y piezas (suma de «Cant Recibida»). Si no cuadra con el total del PDF, no se envía nada. */
+function contarCantidades(pos) {
+  const g = RG.construir(pos); if (!g) return null;
+  let col = -1;
+  for (const f of g.filas) if (f.tipo === 'enc') { const j = f.celdas.findIndex(c => /recibida|\bcant\b/i.test(c)); if (j >= 0) { col = j; break; } }
+  if (col < 0) return null;
+  // Piezas: el total que el ERP imprime al final del informe (última página)
+  const tot = g.filas.filter(f => /TOTAL\s+DE\s*L?\s*INFORME/i.test(f.celdas.filter(Boolean).join(' '))).pop();
+  const m = tot && tot.celdas.filter(Boolean).join(' ').replace(/^.*?INFORME[\s.]*/i, '').match(/^(\d{1,3}(?:,\d{3})+|\d+)(?=\s|$)/);
+  if (!m) return null;
+  const piezas = Number(m[1].replace(/,/g, ''));
+  // Ítems: líneas de producto de todas las páginas; solo valen si su suma cuadra con ese total
+  let items = 0, suma = 0;
+  for (const f of g.filas) if (f.tipo !== 'titulo' && f.tipo !== 'enc' && /^\d{5,}\b/.test(f.celdas[0])) {
+    const n = RG.num(f.celdas[col]); if (n) { items++; suma += n.v; }
+  }
+  return piezas ? { items: suma === piezas ? items : 0, piezas } : null;
+}
+
 /* Todas las páginas con posición y tamaño de cada texto: base para generar el Excel idéntico al PDF */
 async function extraerPosiciones(file) {
   if (!window.pdfjsLib) await loadScript(PDFJS);
@@ -1118,6 +1137,7 @@ const state = { file: null, recibo: '', codigo: '', proveedor: '', depto: '', bo
 function buildName(s = state) {
   const partes = ['RECIBO ' + s.recibo, limpiar(s.proveedor), limpiar(s.depto), s.bodega, s.tipo, s.comp ? 'SI' : 'NO', s.asis ? 'SI' : 'NO'];
   const u = usuario(); if (u && nombreSeguro(u.nombre)) partes.push('POR ' + nombreSeguro(u.nombre));   // quién emite: el flujo lo usa en el correo
+  if (s.piezas) partes.push('CANT ' + s.items + '-' + s.piezas);   // ítems y piezas para la tabla del correo
   if (s.reenvio) partes.push(s.reenvioTag || 'REENVIO');   // el flujo salta la regla de duplicados solo con esta marca; la fecha-hora hace único cada reenvío
   return partes.join(' ~ ') + (s.formato === 'xlsx' ? '.xlsx' : '.pdf');
 }
@@ -1195,6 +1215,7 @@ function refresh() {
   $('#chips').innerHTML = ok ? [['Recibo', state.recibo], ['Proveedor', limpiar(state.proveedor)], ['Depto', state.depto.trim()], ['Bodega', bod], ['Tipo', tip],
     ['Comprador', state.comp ? 'sí' : 'no'], ['Asistentes', state.asis ? 'sí' : 'no']].map(([k, v]) => `<span class="chip"><i>${k}</i><span></span></span>`).join('') : '';
   if (ok) [...$('#chips').children].forEach((c, i) => $('span', c).textContent = [state.recibo, limpiar(state.proveedor), state.depto.trim(), bod, tip, state.comp ? 'sí' : 'no', state.asis ? 'sí' : 'no'][i]);
+  if (ok && state.piezas) { const c = el('span', 'chip'); c.append(el('i', '', 'Ítems · piezas'), el('span', '', (state.items ? state.items.toLocaleString('en-US') : '-') + ' · ' + state.piezas.toLocaleString('en-US'))); $('#chips').appendChild(c); }
   $('#warns').innerHTML = ''; avisos().forEach(([c, t]) => { const d = document.createElement('div'); d.className = 'warn ' + c; d.textContent = t; $('#warns').appendChild(d); });
   $('#sp').href = carpetaURL();
   const xl = state.formato === 'xlsx', fmt = xl ? 'Excel' : 'PDF';
@@ -1229,7 +1250,7 @@ function filaHist(x) {
     main.append(el('span', 'st wip', x.estado === 'perdido' ? 'No llegó: reintenta' : x.estado === 'dropbox' ? 'En Dropbox · esperando SharePoint…' : 'Comprobando…'));
     const r = el('button', 'small mini', 'Reintentar envío'); r.type = 'button'; r.onclick = () => reintentar(x.nombre, r); side.append(r);
   } else if (x.pend) main.append(el('span', 'st wip', 'Por subir a SharePoint'));
-  else if (x.dbx) main.append(el('span', 'st ok', 'En SharePoint ✓'));
+  else if (x.dbx) { const [c, t] = estadoHist(x); main.append(el('span', 'st ' + c, t)); }
   const t = el('time', '', horaDe(x.ts)); t.dateTime = new Date(x.ts).toISOString();
   const b = el('button', 'small mini', 'Copiar'); b.type = 'button'; b.onclick = () => copiar(x.nombre);
   side.append(t, b); li.append(main, side); return li;
@@ -1259,6 +1280,9 @@ function pintarPasos() {
 function estadoHist(x) {
   if (x.pend && x.dbx) return ['wip', x.estado === 'perdido' ? 'No llegó: reintenta' : x.estado === 'dropbox' ? 'En Dropbox · esperando SharePoint…' : 'Comprobando…'];
   if (x.pend) return ['wip', 'Por subir a SharePoint'];
+  if (x.mail === 'ok') return ['ok', 'Correo enviado ✓'];
+  if (x.mail === 'espera') return ['wip', 'En SharePoint ✓ · enviando correo…'];
+  if (x.mail === 'sin') return ['wip', 'En SharePoint ✓ · correo sin confirmar'];
   if (x.dbx) return ['ok', 'En SharePoint ✓'];
   return ['', 'Emitido'];
 }
@@ -1531,7 +1555,7 @@ async function comprobar(p) {      // pendientes = falta el flujo · confirmados
   // el flujo copia a «enviados» solo después de comprobar que llegó completo a SharePoint: sirve de confirmación aunque falle el .ok
   const enviado = !enCola && !marca && await existe('/enviados/' + p.nombre);
   if (marca || enviado) {
-    if (p.ajeno) await patchNube(p.nombre); else { marcar(p.nombre, { pend: false, estado: 'sharepoint' }); dialog({ tipo: 'ok', titulo: 'Recibo ' + p.recibo + ' en SharePoint', texto: 'El archivo llegó completo. El flujo envía los correos de notificación en aproximadamente 1 minuto.', auto: 4500 }); }
+    if (p.ajeno) await patchNube(p.nombre); else { marcar(p.nombre, { pend: false, estado: 'sharepoint', mail: 'espera', mailDesde: Date.now() }); dialog({ tipo: 'ok', titulo: 'Recibo ' + p.recibo + ' en SharePoint', texto: 'El archivo llegó completo. El flujo envía los correos de notificación en aproximadamente 1 minuto.', auto: 4500 }); }
     if (marca) await dbxApi('files/delete_v2', { path: ok });
     if (!p.ajeno) { try { await idb('readwrite', st => st.delete('f:' + p.nombre)); } catch (e) {} }
     return 'listo';
@@ -1550,6 +1574,13 @@ async function revisarConfirmaciones() {
         avisados.add(p.nombre);
         dialog({ tipo: 'warn', titulo: 'Recibo ' + p.recibo + ' sin confirmar', texto: 'Lleva más de 10 minutos sin llegar a SharePoint. Revisa el flujo «Dropbox a SharePoint».' });
       }
+    }
+    for (const p of store.get('hist', []).filter(x => x.mail === 'espera')) {   // el flujo deja un .mail cuando ya envió los correos
+      const marca = '/confirmados/' + p.nombre + '.mail';
+      if (await existe(marca)) {
+        marcar(p.nombre, { mail: 'ok' }); await dbxApi('files/delete_v2', { path: marca });
+        dialog({ tipo: 'ok', titulo: 'Correo enviado', texto: 'La notificación del recibo ' + p.recibo + ' ya se envió.' });
+      } else if (Date.now() - p.mailDesde > 600000) marcar(p.nombre, { mail: 'sin' });
     }
     const mias = new Set(store.get('hist', []).map(x => x.nombre));   // recibos de otras computadoras: cualquiera con la app abierta los confirma
     for (const r of (nubeRows || []).filter(r => (r.estado === 'dropbox' || r.estado === 'perdido') && !mias.has(r.archivo) && Date.now() - Date.parse(r.emitido_en) < 86400000)) {
@@ -1615,7 +1646,7 @@ const ancho = () => matchMedia('(min-width:1100px)').matches;
 function veA() {}
 function nuevo() {
   detenerVigilancia();
-  Object.assign(state, { file: null, recibo: '', reciboPdf: '', reciboNombre: '', codigo: '', proveedor: '', proveedorCodigo: '', depto: '',
+  Object.assign(state, { items: 0, piezas: 0, file: null, recibo: '', reciboPdf: '', reciboNombre: '', codigo: '', proveedor: '', proveedorCodigo: '', depto: '',
     deptos: [], deptoLibre: '', leido: undefined, clasif: '', comp: true, asis: true, emitidoNombre: '', confirmado: false, pendiente: false, subido: false, reenvio: false });
   irPaso(0); tipoReset(); $('#dropName').textContent = 'Elegir el PDF'; $('#dropTxt').textContent = 'Toca aquí o arrastra el archivo';
   $('#readMsg').className = 'msg'; $('#readMsg').textContent = '';
@@ -1636,7 +1667,9 @@ async function cargar(file) {
   catch (e) { $('#readMsg').textContent = 'No se pudo leer el PDF (' + e.message + '). Completa los datos a mano.'; }
   $('#readMsg').className = 'msg';
   const r = parseRecibo(items, LISTAS.departamentos, file.name);
-  Object.assign(state, { file, recibo: r.recibo, reciboPdf: r.reciboPdf, reciboNombre: r.reciboNombre, codigo: r.codigo, depto: r.depto,
+  let cant = null;
+  try { cant = contarCantidades(await extraerPosiciones(file)); } catch (e) {}
+  Object.assign(state, { items: cant ? cant.items : 0, piezas: cant ? cant.piezas : 0, file, recibo: r.recibo, reciboPdf: r.reciboPdf, reciboNombre: r.reciboNombre, codigo: r.codigo, depto: r.depto,
     deptos: r.deptos, deptoLibre: r.deptoLibre, leido: r.leido, clasif: r.clasif, proveedor: '', proveedorCodigo: '', comp: true, asis: true, emitidoNombre: '', confirmado: false, pendiente: false, subido: false, reenvio: false });
   $('#recibo').value = state.recibo; $('#codigo').value = state.codigo; $('#depto').value = state.depto;
   $('#comp').checked = $('#asis').checked = true;
