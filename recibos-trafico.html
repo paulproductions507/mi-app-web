@@ -350,6 +350,30 @@ input[type=date]:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 .25
 .tbl tr.dia td{background:var(--card);font-weight:700;font-size:.8rem;color:var(--muted);padding:14px 12px 6px;border-top:1px solid var(--line2)}
 .tbl td.num{font-weight:700;white-space:nowrap}
 .tbl td.acc{white-space:nowrap;text-align:right}
+
+/* Menú de descarga y notificaciones en cola */
+.xmenu{position:relative}
+.xpop{position:absolute;right:0;top:calc(100% + 6px);z-index:6;background:var(--modal);border:1px solid var(--line2);border-radius:var(--r-s);box-shadow:var(--shadow-lg);padding:6px;display:grid;gap:4px;min-width:240px}
+.xpop button{text-align:left;min-height:44px;border:0;background:transparent}
+.cola{position:fixed;right:18px;bottom:calc(18px + env(safe-area-inset-bottom,0px));z-index:30;display:grid;gap:10px;width:min(370px,calc(100vw - 36px));pointer-events:none}
+.cola>*{pointer-events:auto}
+.nota{display:flex;align-items:center;gap:12px;background:var(--modal);border:1px solid var(--line);border-left:5px solid var(--accent);border-radius:.8rem;padding:12px 14px;box-shadow:var(--shadow-lg);animation:notaIn .5s cubic-bezier(.2,.9,.3,1.2) both}
+.nota.bad{border-left-color:var(--warn-ico)}
+.nota-ico{flex:none;display:inline-flex;gap:4px;align-items:center;min-width:1.7rem}
+.nota-ico i{width:8px;height:8px;border-radius:50%;background:var(--accent);animation:espera 1.2s ease-in-out infinite}
+.nota-ico i:nth-child(2){animation-delay:.15s}.nota-ico i:nth-child(3){animation-delay:.3s}
+.nota.bad .nota-ico{width:1.7rem;height:1.7rem;border-radius:50%;background:var(--warn-ico);color:#fff;justify-content:center;font-weight:800}
+.nota-tx{display:grid;min-width:0;gap:1px;flex:1}
+.nota-tx b{font-size:.95rem}.nota-tx span{font-size:.84rem;color:var(--muted)}
+.nota-tx small{font-size:.76rem;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@keyframes notaIn{from{opacity:0;transform:translateX(44px)}to{opacity:1;transform:none}}
+@media (max-width:560px){.cola{right:12px;left:12px;width:auto}}
+
+.userrow{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin:14px 0 4px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-s);background:var(--accent-soft)}
+.userrow .ul{font-size:.72rem;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+.userrow b.bad{color:var(--warn-ico)}
+.userrow .ue{display:flex;gap:8px;flex:1 1 220px}
+.userrow .ue input{flex:1;min-width:0;min-height:44px}
 </style>
 </head>
 <body>
@@ -377,6 +401,7 @@ input[type=date]:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 .25
     <h1 id="heroT">Emitir recibo completado</h1>
     <p>Sube el PDF, confirma los datos y envía la notificación a Compras. El archivo llega solo a SharePoint.</p>
     <p class="hint" id="heroDbx"></p>
+    <p class="hint" id="heroUser"></p>
   </div>
   <button type="button" class="primary big" id="iniciarBtn">Iniciar</button>
 </section>
@@ -419,7 +444,7 @@ input[type=date]:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 .25
       <p class="hint" id="clasif" style="margin:-8px 0 14px"></p>
     </div>
     <div class="col">
-      <fieldset><legend>Tipo</legend><div class="seg" id="segTipo" role="radiogroup"></div></fieldset>
+      <fieldset><legend>Tipo</legend><div class="seg" id="segTipo" role="radiogroup"></div><p class="hint" id="tipoHint" role="status" aria-live="polite"></p></fieldset>
       <fieldset><legend>Bodega que trabaja el recibo</legend><div class="seg" id="segBodega" role="radiogroup"></div></fieldset>
       <fieldset><legend>Notificar a compras</legend>
         <div class="checks">
@@ -440,6 +465,11 @@ input[type=date]:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 .25
     <div class="fname"><code id="fname"></code><button class="small" id="copy" type="button">Copiar</button></div>
   </details>
   <fieldset id="fsFormato"><legend>Formato del archivo a entregar</legend><div class="seg" id="segFormato" role="radiogroup"></div></fieldset>
+  <div class="userrow" id="userRow">
+    <span class="ul">Emite</span><b id="userName"></b>
+    <button type="button" class="small mini" id="userBtn">Cambiar</button>
+    <button type="button" class="small mini" id="msBtn" hidden>Iniciar sesión con Microsoft</button>
+  </div>
   <div class="wiz-nav" id="acEmitir"><button type="button" id="back3">Atrás</button><button class="primary" id="dir" type="button">Enviar notificación</button><button id="share" type="button" hidden>Compartir…</button></div>
   <p class="hint" id="hintEmitir"></p>
   <div class="espera" id="espera" hidden role="status" aria-live="polite">
@@ -473,7 +503,7 @@ input[type=date]:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 .25
     </div>
     <p class="hint">Para que todos los compañeros vean la lista actualizada, sube <b>listas.json</b> al servidor, junto a este archivo.</p>
     <div style="margin-top:14px"><span class="hint">Envío automático por Dropbox (en prueba). Se conecta una sola vez en cada computadora.</span>
-      <div class="actions" style="margin-top:6px"><button id="dbxBtn" type="button" class="small">Conectar Dropbox</button><button id="dbxOff" type="button" class="small" hidden>Desconectar Dropbox</button></div>
+      <div class="actions" style="margin-top:6px"><button id="dbxBtn" type="button" class="small">Conectar Dropbox</button><button id="dbxOff" type="button" class="small" hidden>Desconectar Dropbox</button><button id="dbxKey" type="button" class="small" hidden>Copiar clave para el servidor</button></div>
       <p class="msg" id="dbxMsg" role="status" aria-live="polite"></p></div>
     <div id="vincBox" style="margin-top:14px"><span class="hint">Vincula una sola vez la carpeta principal RECIBOS COMPLETADOS sincronizada en tu OneDrive. Así la app le pasa los datos al flujo (sin generar ningún PDF) y confirma sola cuando el PDF aparece.</span>
       <div class="actions" style="margin-top:6px"><button id="vincBtn" type="button" class="small">Vincular carpeta sincronizada</button><button id="desvincBtn" type="button" class="small" hidden>Desvincular</button></div>
@@ -502,7 +532,8 @@ input[type=date]:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 .25
         </div>
         <label class="dt"><span>Desde</span><input type="date" id="histDe"></label>
         <label class="dt"><span>Hasta</span><input type="date" id="histA"></label>
-        <button type="button" class="small" id="histXls" disabled>Descargar Excel</button>
+        <div class="xmenu"><button type="button" class="small" id="histXls" disabled aria-haspopup="true">Descargar ▾</button>
+          <div class="xpop" id="xlsMenu" hidden><button type="button" id="xlsX">Excel (.xlsx) con formato</button><button type="button" id="xlsC">CSV (texto simple)</button></div></div>
       </div>
       <p class="hint" id="histCount" role="status" aria-live="polite" style="margin:0 0 8px"></p>
       <div id="histList"></div>
@@ -511,6 +542,20 @@ input[type=date]:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 .25
 </aside>
 </div>
 </main>
+
+<div class="cola" id="cola" aria-live="polite"></div>
+
+<div class="wiz-back" id="usrBack" hidden style="z-index:45">
+  <div class="wiz" style="width:min(100%,460px)" role="dialog" aria-modal="true" aria-label="¿Quién emite?">
+    <div class="wiz-body">
+      <h2 style="margin:6px 0 4px">¿Quién emite?</h2>
+      <p class="hint" style="margin:0 0 16px">Elige tu nombre. Se recuerda en este equipo y sale en el correo y en el historial.</p>
+      <label class="f"><span>Usuario</span><select id="usrSel"></select></label>
+      <input type="text" id="usrOtro" placeholder="Nombre y apellido" maxlength="60" autocomplete="name" hidden>
+      <div class="wiz-nav"><button type="button" id="usrCancel" hidden>Cancelar</button><button type="button" class="primary" id="usrOk">Confirmar</button></div>
+    </div>
+  </div>
+</div>
 
 <div class="dlg-back" id="dlgBack" hidden>
   <div class="dlg" role="alertdialog" aria-modal="true" aria-labelledby="dlgT" aria-describedby="dlgX">
@@ -566,7 +611,8 @@ const ICONOS = {
   info: '<svg viewBox="0 0 80 80"><circle class="ring" cx="40" cy="40" r="36"/><path class="mark" d="M40 36v22"/><circle class="dot" cx="40" cy="24" r="3.4"/></svg>'
 };
 let dlgTimer = null, dlgPrev = null, askRes = null;
-let paso = 0;   // 0 = asistente cerrado · 1 cargar · 2 confirmar · 3 enviar
+let paso = 0;
+let nubeRows = null, nubeError = false, sincronizando = false, srvOn = false;   // 0 = asistente cerrado · 1 cargar · 2 confirmar · 3 enviar
 function dialog({ tipo = 'info', titulo = '', texto = '', boton = 'OK', auto = 0 }) {
   const back = $('#dlgBack'), bar = $('#dlgBar');
   clearTimeout(dlgTimer);
@@ -1071,6 +1117,7 @@ const state = { file: null, recibo: '', codigo: '', proveedor: '', depto: '', bo
   tipo: store.get('tipo', 'ZL'), formato: store.get('formato', 'pdf') === 'xlsx' ? 'xlsx' : 'pdf', comp: true, asis: true, clasif: '', avisos: [], reenvio: false };
 function buildName(s = state) {
   const partes = ['RECIBO ' + s.recibo, limpiar(s.proveedor), limpiar(s.depto), s.bodega, s.tipo, s.comp ? 'SI' : 'NO', s.asis ? 'SI' : 'NO'];
+  const u = usuario(); if (u && nombreSeguro(u.nombre)) partes.push('POR ' + nombreSeguro(u.nombre));   // quién emite: el flujo lo usa en el correo
   if (s.reenvio) partes.push(s.reenvioTag || 'REENVIO');   // el flujo salta la regla de duplicados solo con esta marca; la fecha-hora hace único cada reenvío
   return partes.join(' ~ ') + (s.formato === 'xlsx' ? '.xlsx' : '.pdf');
 }
@@ -1120,7 +1167,7 @@ function onInput() {
     box.hidden = false;
     if (nombre) {
       state.proveedor = nombre; box.className = 'prov ok';
-      box.innerHTML = 'Proveedor: <b></b>'; $('b', box).textContent = nombre;
+      box.innerHTML = 'Proveedor: <b></b>'; $('b', box).textContent = nombre; detectarTipo(nombre);
     } else {
       if (state.proveedorCodigo !== code) state.proveedor = '';
       box.className = 'prov new';
@@ -1142,7 +1189,7 @@ function refresh() {
   state.confirmado = !!(state.file && ok);   // «Emitir recibo» es la confirmación: el paso 3 aparece en cuanto los datos están completos
   $('#ok2').disabled = !ok;
   $('#acEmitir').hidden = $('#hintEmitir').hidden = !!state.pendiente; $('#espera').hidden = !state.pendiente;
-  $('#share').disabled = !ok; $('#dir').disabled = !ok; $('#copy').disabled = !ok;
+  $('#share').disabled = !ok; $('#dir').disabled = !ok || !usuario(); $('#copy').disabled = !ok;
   $('#fname').textContent = ok ? buildName() : 'Completa recibo, proveedor y departamento para ver el nombre.';
   const bod = BODEGAS.find(b => b.v === state.bodega)?.t, tip = TIPOS.find(t => t.v === state.tipo)?.t;
   $('#chips').innerHTML = ok ? [['Recibo', state.recibo], ['Proveedor', limpiar(state.proveedor)], ['Depto', state.depto.trim()], ['Bodega', bod], ['Tipo', tip],
@@ -1154,7 +1201,7 @@ function refresh() {
   $('#fsFormato').hidden = !!state.pendiente;
   precalentarExcel();
   $('#hintEmitir').textContent = 'Al emitir se descarga el ' + fmt + ' con el nombre que pide el flujo' + (xl ? ' (mismo formato del PDF, listo para que el comprador lo edite)' : '') + ' y se abre la carpeta del mes en SharePoint. Arrastra ahí ese archivo: el flujo envía los correos solo.';
-  if (store.get('dbxRefresh', '')) $('#hintEmitir').textContent = 'Al emitir, el ' + fmt + ' se sube solo a Dropbox y se verifica que llegó completo.';
+  if (dbxConectado()) $('#hintEmitir').textContent = 'Al emitir, el ' + fmt + ' se sube solo a Dropbox y se verifica que llegó completo.';
   $('#esperaTit').textContent = 'Esperando el ' + fmt + ' en la carpeta…';
   $('#esperaHint').innerHTML = 'Arrastra a SharePoint el ' + fmt + ' que se acaba de descargar (ya viene renombrado): <code id="origName"></code>';
   $('#origName').textContent = state.emitidoNombre || buildName();
@@ -1216,7 +1263,7 @@ function estadoHist(x) {
   return ['', 'Emitido'];
 }
 function filtrosHist() {
-  const h = store.get('hist', []), q = norm($('#histQ').value), terms = q ? q.split(' ') : [];
+  const h = listaHist(), q = norm($('#histQ').value), terms = q ? q.split(' ') : [];
   const de = $('#histDe').value ? new Date($('#histDe').value + 'T00:00:00').getTime() : 0;
   const a = $('#histA').value ? new Date($('#histA').value + 'T23:59:59').getTime() : Infinity;
   const res = h.filter(x => x.ts >= de && x.ts <= a && terms.every(t => norm(x.nombre).includes(t)));
@@ -1225,7 +1272,7 @@ function filtrosHist() {
 function pintarHist() {
   const { h, res, hay } = filtrosHist();
   $('#histClr').hidden = !$('#histQ').value;
-  $('#histCount').textContent = !h.length ? '' : hay ? res.length + ' de ' + h.length + ' recibos' : h.length + (h.length === 1 ? ' recibo guardado en este equipo' : ' recibos guardados en este equipo');
+  $('#histCount').textContent = !h.length ? '' : hay ? res.length + ' de ' + h.length + ' recibos' : h.length + (h.length === 1 ? ' recibo ' : ' recibos ') + origenHist();
   $('#histXls').disabled = !res.length;
   const box = $('#histList'); box.textContent = '';
   if (!res.length) {
@@ -1233,7 +1280,7 @@ function pintarHist() {
     return;
   }
   const wrap = el('div', 'tabla'), t = el('table', 'tbl'), hd = el('thead'), tr0 = el('tr');
-  ['Hora', 'Recibo', 'Proveedor', 'Departamento', 'Bodega', 'Tipo', 'Estado', ''].forEach(c => tr0.appendChild(el('th', '', c)));
+  ['Hora', 'Recibo', 'Proveedor', 'Departamento', 'Bodega', 'Tipo', 'Emitido por', 'Estado', ''].forEach(c => tr0.appendChild(el('th', '', c)));
   hd.appendChild(tr0); t.appendChild(hd);
   const tb = el('tbody'); let last = '';
   res.forEach(x => {
@@ -1241,13 +1288,13 @@ function pintarHist() {
     if (d !== last) {
       last = d;
       const g = el('tr', 'dia'), c = el('td', '', d === 'Hoy' || d === 'Ayer' ? d + ' · ' + new Date(x.ts).toLocaleDateString('es-PA', { day: 'numeric', month: 'long', year: 'numeric' }) : d);
-      c.colSpan = 8; g.appendChild(c); tb.appendChild(g);
+      c.colSpan = 9; g.appendChild(c); tb.appendChild(g);
     }
     const p = partesNombre(x.nombre), [cls, txt] = estadoHist(x), tr = el('tr');
-    tr.append(el('td', '', horaDe(x.ts)), el('td', 'num', p.recibo || x.recibo || ''), el('td', '', p.prov), el('td', '', p.depto), el('td', '', p.bodega), el('td', '', p.tipo));
+    tr.append(el('td', '', horaDe(x.ts)), el('td', 'num', p.recibo || x.recibo || ''), el('td', '', p.prov), el('td', '', p.depto), el('td', '', p.bodega), el('td', '', p.tipo), el('td', '', x.usuario || usuarioDe(x.nombre)));
     const st = el('td'); st.appendChild(el('span', 'st ' + cls, txt)); tr.appendChild(st);
     const ac = el('td', 'acc');
-    if (x.pend && x.dbx) { const r = el('button', 'small mini', 'Reintentar envío'); r.type = 'button'; r.onclick = () => reintentar(x.nombre, r); ac.appendChild(r); }
+    if (x.local && x.pend && x.dbx) { const r = el('button', 'small mini', 'Reintentar envío'); r.type = 'button'; r.onclick = () => reintentar(x.nombre, r); ac.appendChild(r); }
     const b = el('button', 'small mini', 'Copiar'); b.type = 'button'; b.onclick = () => copiar(x.nombre); ac.append(' ', b);
     tr.appendChild(ac); tb.appendChild(tr);
   });
@@ -1259,7 +1306,7 @@ function pintarRecientes() {
   const ul = $('#hoy'); ul.textContent = '';
   if (!hoy.length) { const li = el('li'); li.appendChild(el('p', 'empty', 'Todavía no has emitido recibos hoy.')); ul.appendChild(li); }
   else hoy.forEach(x => ul.appendChild(filaHist(x)));
-  pintarHist(); pintarProceso(); pintarPasos();
+  pintarHist(); pintarProceso(); pintarPasos(); pintarCola();
 }
 function setHist(abierto) {
   $('#histToggle').setAttribute('aria-expanded', abierto ? 'true' : 'false'); $('#histBody').hidden = !abierto;
@@ -1272,8 +1319,8 @@ $('#histClr').onclick = () => { $('#histQ').value = ''; pintarHist(); $('#histQ'
 $('#histQ').onkeydown = e => { if (e.key === 'Escape' && $('#histQ').value) { e.stopPropagation(); $('#histQ').value = ''; pintarHist(); } };
 function guardarHist(pend) {
   const h = store.get('hist', []).filter(x => x.nombre !== buildName());
-  h.unshift({ recibo: state.recibo, nombre: buildName(), ts: Date.now(), pend: !!pend });
-  store.set('hist', h.slice(0, 200)); state.emitidoNombre = buildName(); state.subido = !pend; pintarRecientes(); refresh();
+  h.unshift({ recibo: state.recibo, nombre: buildName(), ts: Date.now(), pend: !!pend, usuario: (usuario() || {}).nombre || '', email: (usuario() || {}).email || '' });
+  store.set('hist', h.slice(0, 200)); state.emitidoNombre = buildName(); state.subido = !pend; pintarRecientes(); refresh(); sincronizarNube();
 }
 async function copiar(t) {
   try { await navigator.clipboard.writeText(t); toast('Nombre copiado'); }
@@ -1384,14 +1431,14 @@ function detenerVigilancia() { if (vigilando) clearInterval(vigilando); vigiland
 const DBX_KEY = '7pwhxr8uwihw96r';
 const DBX_REDIRECT = location.origin + location.pathname;
 const DBX_CARPETA = '/pendientes';
-const dbxConectado = () => !!store.get('dbxRefresh', '');
+const dbxConectado = () => srvOn || !!store.get('dbxRefresh', '');   // srvOn = Dropbox conectado una vez en el servidor (Supabase)
 const b64url = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const sha256 = data => crypto.subtle.digest('SHA-256', data);
 let dbxAcceso = { token: '', vence: 0 };
 function pintarDbx(msg) {
   const on = dbxConectado();
-  const hd = $('#heroDbx'); if (hd) hd.textContent = on ? 'Envío automático activo: el archivo se sube solo y se verifica.' : 'Dropbox sin conectar: abre «Listas y ajustes» y conéctalo para el envío automático.';
-  $('#dbxBtn').hidden = on; $('#dbxOff').hidden = !on;
+  const hd = $('#heroDbx'); if (hd) hd.textContent = on ? (srvOn ? 'Envío automático activo: Dropbox ya está conectado en el servidor, no hace falta iniciar sesión.' : 'Envío automático activo: el archivo se sube solo y se verifica.') : 'Dropbox sin conectar: abre «Listas y ajustes» y conéctalo para el envío automático.';
+  $('#dbxBtn').hidden = on; $('#dbxOff').hidden = !on || srvOn; $('#dbxKey').hidden = !store.get('dbxRefresh', '');
   $('#dbxMsg').textContent = msg || (on ? 'Dropbox conectado: «Emitir recibo» sube el archivo solo.' : 'Sin conectar: se trabaja como antes.');
 }
 async function dbxToken(params) {
@@ -1436,9 +1483,7 @@ async function dbxSubir(f) {
   let fallo;
   for (let intento = 1; intento <= 3; intento++) {
     try {
-      if (Date.now() >= dbxAcceso.vence) await dbxToken({ grant_type: 'refresh_token', refresh_token: store.get('dbxRefresh', '') });
-      const r = await fetch('https://content.dropboxapi.com/2/files/upload', { method: 'POST', body: buf,
-        headers: { Authorization: 'Bearer ' + dbxAcceso.token, 'Dropbox-API-Arg': arg, 'Content-Type': 'application/octet-stream' } });
+      const r = await subirDropbox(buf, arg);
       if (!r.ok) { if (r.status === 401) dbxAcceso.vence = 0; throw new Error('Dropbox respondió ' + r.status); }
       const j = await r.json();
       if (j.size === buf.byteLength && j.content_hash === hash) return j;
@@ -1462,6 +1507,7 @@ async function emitirPorDropbox() {
   finally { boton.textContent = 'Enviar notificación'; boton.disabled = !listo(); }
 }
 async function dbxApi(ruta, cuerpo) {
+  if (srvOn) return fetch(SRV, { method: 'POST', headers: { 'x-op': 'api', 'Content-Type': 'application/json' }, body: JSON.stringify({ ruta, cuerpo }) });
   if (Date.now() >= dbxAcceso.vence) await dbxToken({ grant_type: 'refresh_token', refresh_token: store.get('dbxRefresh', '') });
   return fetch('https://api.dropboxapi.com/2/' + ruta, { method: 'POST', body: JSON.stringify(cuerpo),
     headers: { Authorization: 'Bearer ' + dbxAcceso.token, 'Content-Type': 'application/json' } });
@@ -1471,7 +1517,7 @@ const avisados = new Set();
 function marcar(nombre, cambios) {
   const h = store.get('hist', []), x = h.find(y => y.nombre === nombre);
   if (!x || Object.entries(cambios).every(([k, v]) => x[k] === v)) return;
-  Object.assign(x, cambios); store.set('hist', h); pintarRecientes();
+  Object.assign(x, cambios); store.set('hist', h); pintarRecientes(); sincronizarNube();
 }
 async function existe(path) {
   const r = await dbxApi('files/get_metadata', { path });
@@ -1485,13 +1531,13 @@ async function comprobar(p) {      // pendientes = falta el flujo · confirmados
   // el flujo copia a «enviados» solo después de comprobar que llegó completo a SharePoint: sirve de confirmación aunque falle el .ok
   const enviado = !enCola && !marca && await existe('/enviados/' + p.nombre);
   if (marca || enviado) {
-    marcar(p.nombre, { pend: false, estado: 'sharepoint' }); toast('Recibo ' + p.recibo + ': en SharePoint ✓');
+    if (p.ajeno) await patchNube(p.nombre); else { marcar(p.nombre, { pend: false, estado: 'sharepoint' }); dialog({ tipo: 'ok', titulo: 'Recibo ' + p.recibo + ' en SharePoint', texto: 'El archivo llegó completo. El flujo envía los correos de notificación en aproximadamente 1 minuto.', auto: 4500 }); }
     if (marca) await dbxApi('files/delete_v2', { path: ok });
-    try { await idb('readwrite', st => st.delete('f:' + p.nombre)); } catch (e) {}
+    if (!p.ajeno) { try { await idb('readwrite', st => st.delete('f:' + p.nombre)); } catch (e) {} }
     return 'listo';
   }
   const estado = enCola ? 'dropbox' : 'perdido';
-  marcar(p.nombre, { estado });
+  if (!p.ajeno) marcar(p.nombre, { estado });
   return estado;
 }
 async function revisarConfirmaciones() {
@@ -1504,6 +1550,10 @@ async function revisarConfirmaciones() {
         avisados.add(p.nombre);
         dialog({ tipo: 'warn', titulo: 'Recibo ' + p.recibo + ' sin confirmar', texto: 'Lleva más de 10 minutos sin llegar a SharePoint. Revisa el flujo «Dropbox a SharePoint».' });
       }
+    }
+    const mias = new Set(store.get('hist', []).map(x => x.nombre));   // recibos de otras computadoras: cualquiera con la app abierta los confirma
+    for (const r of (nubeRows || []).filter(r => (r.estado === 'dropbox' || r.estado === 'perdido') && !mias.has(r.archivo) && Date.now() - Date.parse(r.emitido_en) < 86400000)) {
+      if (await comprobar({ nombre: r.archivo, recibo: r.recibo, dbx: Date.parse(r.emitido_en), ajeno: true }) === 'listo') cargarNube();
     }
   } catch (e) {} finally { revisando = false; }
 }
@@ -1530,6 +1580,7 @@ setInterval(revisarConfirmaciones, 10000);
 dbxRegreso().then(revisarConfirmaciones);
 $('#dir').onclick = async () => {
   if (!listo() || enviando) return;
+  if (!usuario()) return dialog({ tipo: 'warn', titulo: 'Falta quién emite', texto: 'Escribe tu nombre en «Emite» antes de enviar.' });
   enviando = true;
   try {
     if (!(await confirmarDuplicado(null))) return;
@@ -1566,7 +1617,7 @@ function nuevo() {
   detenerVigilancia();
   Object.assign(state, { file: null, recibo: '', reciboPdf: '', reciboNombre: '', codigo: '', proveedor: '', proveedorCodigo: '', depto: '',
     deptos: [], deptoLibre: '', leido: undefined, clasif: '', comp: true, asis: true, emitidoNombre: '', confirmado: false, pendiente: false, subido: false, reenvio: false });
-  irPaso(0); $('#dropName').textContent = 'Elegir el PDF'; $('#dropTxt').textContent = 'Toca aquí o arrastra el archivo';
+  irPaso(0); tipoReset(); $('#dropName').textContent = 'Elegir el PDF'; $('#dropTxt').textContent = 'Toca aquí o arrastra el archivo';
   $('#readMsg').className = 'msg'; $('#readMsg').textContent = '';
   $('#recibo').value = ''; $('#codigo').value = ''; $('#depto').value = ''; $('#clasif').textContent = '';
   $('#comp').checked = $('#asis').checked = true; $('#provBox').hidden = true;
@@ -1576,6 +1627,7 @@ $('#nuevoBtn').onclick = () => { nuevo(); irPaso(1); };
 async function cargar(file) {
   if (!file) return;
   if (!paso) irPaso(1);
+  tipoReset();
   if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') { $('#readMsg').textContent = 'El archivo debe ser un PDF.'; return; }
   $('#dropName').textContent = file.name; $('#dropTxt').textContent = 'Toca para cambiar el archivo';
   $('#readMsg').className = 'msg busy'; $('#readMsg').textContent = 'Leyendo el PDF…';
@@ -1607,7 +1659,7 @@ $('#comp').onchange = e => { state.comp = e.target.checked; refresh(); };
 $('#asis').onchange = e => { state.asis = e.target.checked; refresh(); };
 seg($('#segBodega'), 'bodega', BODEGAS, state.bodega); seg($('#segTipo'), 'tipo', TIPOS, state.tipo);
 $('#segBodega').onchange = e => { state.bodega = e.target.value; store.set('bodega', state.bodega); refresh(); };
-$('#segTipo').onchange = e => { state.tipo = e.target.value; store.set('tipo', state.tipo); refresh(); };
+$('#segTipo').onchange = e => { state.tipo = e.target.value; store.set('tipo', state.tipo); state.tipoManual = true; $('#tipoHint').textContent = ''; refresh(); };
 seg($('#segFormato'), 'formato', FORMATOS, state.formato);
 $('#segFormato').onchange = e => { state.formato = e.target.value === 'xlsx' ? 'xlsx' : 'pdf'; store.set('formato', state.formato); refresh(); };
 
@@ -1660,6 +1712,213 @@ addEventListener('keydown', e => {
   if (e.key === 'Tab') { e.preventDefault(); $('#dlgOk').focus(); }
 });
 
+/* ---- Descarga del historial: Excel con formato o CSV ---- */
+async function exportarXLSX() {
+  const { res } = filtrosHist(); if (!res.length) return;
+  const btn = $('#histXls'), t0 = btn.textContent; btn.disabled = true; btn.textContent = 'Preparando…';
+  try {
+    if (!window.ExcelJS) await loadScript('https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js');
+    const wb = new ExcelJS.Workbook(); wb.creator = 'Recibos · Tráfico';
+    const ws = wb.addWorksheet('Recibos', { views: [{ state: 'frozen', ySplit: 4, showGridLines: false }] });
+    const cab = [['Fecha', 12], ['Hora', 9], ['Recibo', 11], ['Proveedor', 42], ['Departamento', 24], ['Bodega', 14], ['Tipo', 12], ['Comprador', 12], ['Asistentes', 12], ['Emitido por', 22], ['Estado', 26]];
+    cab.forEach(([, w], i) => { ws.getColumn(i + 1).width = w; });
+    const lado = { style: 'thin', color: { argb: 'FFD5E3E8' } }, borde = { top: lado, bottom: lado, left: lado, right: lado };
+    ws.mergeCells('A1:K1'); const t = ws.getCell('A1'); t.value = 'HISTORIAL DE RECIBOS COMPLETADOS';
+    t.font = { name: 'Calibri', size: 16, bold: true, color: { argb: 'FFFFFFFF' } }; t.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+    t.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0D6F88' } }; ws.getRow(1).height = 32;
+    ws.mergeCells('A2:K2'); const s = ws.getCell('A2');
+    s.value = 'Grupo Primavera Holding · Departamento de Tráfico · ' + res.length + (res.length === 1 ? ' recibo' : ' recibos') + ' · generado el ' + new Date().toLocaleString('es-PA');
+    s.font = { name: 'Calibri', size: 10, italic: true, color: { argb: 'FF5A6A70' } }; s.alignment = { vertical: 'middle', indent: 1 }; ws.getRow(2).height = 20;
+    const hr = ws.getRow(4); hr.height = 26;
+    cab.forEach(([h], i) => {
+      const c = hr.getCell(i + 1); c.value = h;
+      c.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
+      c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0D7A94' } };
+      c.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true }; c.border = borde;
+    });
+    const BOD = { CDF: 'CDF', W200: 'Westland 200', W300: 'Westland 300' }, TIP = { ZL: 'Zona Libre', EXT: 'Exterior' };
+    res.forEach((x, i) => {
+      const sp = String(x.nombre).replace(/\.(pdf|xlsx)$/i, '').split(' ~ '), d = new Date(x.ts), [cls, est] = estadoHist(x), r = ws.getRow(5 + i);
+      const vals = [new Date(d.getFullYear(), d.getMonth(), d.getDate()), d.toLocaleTimeString('es-PA', { hour: '2-digit', minute: '2-digit' }), Number((sp[0] || '').replace(/\D/g, '')) || (sp[0] || '').replace(/^RECIBO\s*/i, ''),
+        sp[1] || '', sp[2] || '', BOD[sp[3]] || sp[3] || '', TIP[sp[4]] || sp[4] || '', sp[5] === 'SI' ? 'Sí' : 'No', sp[6] === 'SI' ? 'Sí' : 'No', x.usuario || usuarioDe(x.nombre), est.replace(' ✓', '')];
+      vals.forEach((v, j) => {
+        const c = r.getCell(j + 1); c.value = v; c.border = borde;
+        c.font = { name: 'Calibri', size: 10, bold: j === 2, color: { argb: j === 10 ? (cls === 'ok' ? 'FF107E3E' : cls === 'wip' ? 'FF8A4B08' : 'FF444444') : 'FF222222' } };
+        c.alignment = { vertical: 'middle', horizontal: j === 3 || j === 4 || j === 9 ? 'left' : 'center', wrapText: j === 3 };
+        if (i % 2) c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF2F8FA' } };
+      });
+      r.getCell(1).numFmt = 'dd/mm/yyyy'; r.height = 20;
+    });
+    ws.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4 + res.length, column: 11 } };
+    ws.pageSetup = { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
+    const z = n => String(n).padStart(2, '0'), h = new Date();
+    descargar('historial_recibos_' + h.getFullYear() + z(h.getMonth() + 1) + z(h.getDate()) + '.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', await wb.xlsx.writeBuffer());
+  } catch (e) { dialog({ tipo: 'err', titulo: 'No se pudo crear el Excel', texto: e.message + '. Puedes descargar el CSV mientras tanto.' }); }
+  finally { btn.textContent = t0; btn.disabled = false; }
+}
+$('#histXls').onclick = e => { e.stopPropagation(); $('#xlsMenu').hidden = !$('#xlsMenu').hidden; };
+document.addEventListener('click', () => { $('#xlsMenu').hidden = true; });
+$('#xlsX').onclick = () => { $('#xlsMenu').hidden = true; exportarXLSX(); };
+$('#xlsC').onclick = () => { $('#xlsMenu').hidden = true; exportarCSV(); };
+
+/* ---- Notificaciones que quedan visibles mientras el recibo llega a SharePoint ---- */
+const haceCuanto = ts => { const m = Math.floor((Date.now() - ts) / 60000); return m < 1 ? 'hace menos de 1 min' : 'hace ' + m + ' min'; };
+function pintarCola() {
+  const box = $('#cola'); if (!box) return;
+  box.textContent = '';
+  store.get('hist', []).filter(x => x.pend && x.dbx && Date.now() - x.dbx < 86400000).slice(0, 5).forEach(x => {
+    const p = partesNombre(x.nombre), perdido = x.estado === 'perdido', c = el('div', 'nota' + (perdido ? ' bad' : '')), ic = el('span', 'nota-ico'), tx = el('div', 'nota-tx');
+    if (perdido) ic.textContent = '!'; else ic.innerHTML = '<i></i><i></i><i></i>';
+    tx.append(el('b', '', 'Recibo ' + (p.recibo || x.recibo)), el('span', '', perdido ? 'No llegó a Dropbox: reintenta el envío' : 'Enviando a SharePoint · ' + haceCuanto(x.dbx)), el('small', '', p.prov));
+    c.append(ic, tx);
+    if (perdido) { const r = el('button', 'small mini', 'Reintentar'); r.type = 'button'; r.onclick = () => reintentar(x.nombre, r); c.appendChild(r); }
+    box.appendChild(c);
+  });
+}
+setInterval(pintarCola, 20000);
+
+/* ---- Tipo (Zona Libre / Exterior) según el último embarque del proveedor en «Gestión Integral» ---- */
+const SB_URL = 'https://kgrunsunahooitmqzaaq.supabase.co', SB_KEY = 'sb_publishable_pRDW1CDvw8iKlSy8oTz5uA_v0GA4GkA';
+let _tipoPara = '', _tipoSeq = 0;
+function tipoReset() { _tipoPara = ''; _tipoSeq++; state.tipoManual = false; const h = $('#tipoHint'); if (h) h.textContent = ''; }
+const tipoNorm = t => { t = String(t || '').toUpperCase(); return t === 'ZL' ? 'ZL' : (t === 'IMP' || t === 'EXT') ? 'EXT' : ''; };
+async function tipoDeProveedor(nombre) {
+  const base = nombre.replace(/^S\.I\s*[-–]\s*/i, '').replace(/["*]/g, '').trim(), pat = '"*' + base + '*"';
+  const q = 'select=nro,ts,a:registro->>tipo,b:registro->snap->>tipo&order=ts.desc&limit=3&or=' + encodeURIComponent('(registro->>invLines.ilike.' + pat + ',registro->snap->>invLines.ilike.' + pat + ')');
+  const ac = new AbortController(), to = setTimeout(() => ac.abort(), 7000);
+  try {
+    const r = await fetch(SB_URL + '/rest/v1/embarques?' + q, { headers: { apikey: SB_KEY }, signal: ac.signal });
+    if (!r.ok) throw new Error('Supabase ' + r.status);
+    const f = (await r.json()).find(x => tipoNorm(x.b || x.a));
+    return f ? { t: tipoNorm(f.b || f.a), nro: f.nro } : { t: '', nro: '' };
+  } finally { clearTimeout(to); }
+}
+async function detectarTipo(nombre) {
+  if (!nombre || _tipoPara === nombre) return;
+  _tipoPara = nombre; const mi = ++_tipoSeq, hint = $('#tipoHint');
+  const cache = store.get('tipoProv', {}), k = norm(nombre);
+  let info = cache[k] && Date.now() - cache[k].ts < 6 * 3600000 ? cache[k] : null;
+  if (!info) {
+    hint.textContent = 'Buscando el tipo en Gestión Integral…';
+    try { info = await tipoDeProveedor(nombre); if (info.t) { cache[k] = { ...info, ts: Date.now() }; store.set('tipoProv', cache); } }
+    catch (e) { if (mi === _tipoSeq) hint.textContent = 'No se pudo consultar Gestión Integral: elige el tipo a mano.'; return; }
+  }
+  if (mi !== _tipoSeq || state.tipoManual) return;
+  if (!info.t) { hint.textContent = 'Este proveedor no tiene embarques en Gestión Integral: elige el tipo.'; return; }
+  state.tipo = info.t;
+  const r = document.querySelector('#segTipo input[value="' + info.t + '"]'); if (r) r.checked = true;
+  hint.textContent = 'Detectado en Gestión Integral: ' + TIPOS.find(x => x.v === info.t).t + ' (embarque #' + info.nro + '). Puedes cambiarlo si hace falta.';
+  refresh();
+}
+
+/* ---- Quién emite: sesión de Microsoft (cuando IT registre la app) o nombre escrito una vez ---- */
+const AAD = { clientId: '', tenant: '' };   // ← datos del registro de la app en Microsoft Entra ID (ver instrucciones)
+function usuario() { return store.get('usuario', null); }
+function nombreSeguro(n) { return String(n || '').replace(/[~_\\\/:*?"<>|#%\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60); }
+function usuarioDe(nombre) { const m = / ~ POR (.+?)(?: ~ |\.(?:pdf|xlsx)$)/.exec(String(nombre || '')); return m ? m[1] : ''; }
+function fijarUsuario(u) { store.set('usuario', u); pintarUsuario(); refresh(); }
+const USUARIOS = ['Madelyn Othon Rodríguez', 'Ezequiel Vega', 'Paul Rovira', 'Michel Echeverría', 'Luis Carlos Bermúdez'];   // ← lista de personas que emiten (agrega aquí los demás nombres)
+function pintarUsuario() {
+  const u = usuario();
+  $('#userName').textContent = u ? u.nombre : 'sin identificar'; $('#userName').className = u ? '' : 'bad';
+  $('#msBtn').hidden = !AAD.clientId; $('#userBtn').textContent = u ? 'Cambiar' : 'Elegir mi nombre';
+  $('#heroUser').textContent = u ? 'Emite como ' + u.nombre + (u.fuente === 'microsoft' ? ' (sesión de Microsoft).' : '.') + ' Se cambia en el último paso.' : 'Falta indicar quién emite.';
+}
+function abrirUsuario() {
+  const u = usuario(), sel = $('#usrSel'); sel.textContent = '';
+  const o0 = el('option', '', 'Elige tu nombre…'); o0.value = ''; sel.appendChild(o0);
+  USUARIOS.forEach(n => { const o = el('option', '', n); o.value = n; sel.appendChild(o); });
+  const ot = el('option', '', 'Otro (escribir)…'); ot.value = '__otro'; sel.appendChild(ot);
+  sel.value = u && USUARIOS.includes(u.nombre) ? u.nombre : ''; $('#usrOtro').hidden = true; $('#usrOtro').value = '';
+  $('#usrCancel').hidden = !u; $('#usrBack').hidden = false;
+}
+let msalApp = null;
+async function msLogin() {
+  if (!window.msal) await loadScript('https://cdn.jsdelivr.net/npm/@azure/msal-browser@2.38.3/lib/msal-browser.min.js');
+  msalApp = msalApp || new window.msal.PublicClientApplication({ auth: { clientId: AAD.clientId, authority: 'https://login.microsoftonline.com/' + (AAD.tenant || 'organizations'), redirectUri: location.origin + location.pathname }, cache: { cacheLocation: 'localStorage' } });
+  const r = await msalApp.loginPopup({ scopes: ['User.Read'], prompt: 'select_account' });
+  fijarUsuario({ nombre: nombreSeguro(r.account.name), email: r.account.username || '', fuente: 'microsoft' });
+}
+$('#usrSel').onchange = () => { $('#usrOtro').hidden = $('#usrSel').value !== '__otro'; if (!$('#usrOtro').hidden) $('#usrOtro').focus(); };
+$('#usrOk').onclick = () => {
+  const n = $('#usrSel').value === '__otro' ? nombreSeguro($('#usrOtro').value) : $('#usrSel').value;
+  if (!n || n.length < 3) return toast('Elige tu nombre');
+  fijarUsuario({ nombre: n, email: '', fuente: 'lista' }); $('#usrBack').hidden = true;
+};
+$('#usrCancel').onclick = () => { $('#usrBack').hidden = true; };
+$('#userBtn').onclick = abrirUsuario;
+$('#msBtn').onclick = async () => { try { await msLogin(); } catch (e) { dialog({ tipo: 'err', titulo: 'No se pudo iniciar sesión', texto: e.message + '. Puedes escribir tu nombre a mano mientras tanto.' }); } };
+
+/* ---- Historial en la nube (Supabase · tabla recibos_emitidos) ---- */
+const NUBE = SB_URL + '/rest/v1/recibos_emitidos';
+const sbH = extra => Object.assign({ apikey: SB_KEY, 'Content-Type': 'application/json' }, extra || {});
+const estadoActual = x => x.pend ? (!x.dbx ? 'manual' : x.estado === 'perdido' ? 'perdido' : 'dropbox') : 'sharepoint';
+function filaNube(x) {
+  const s = String(x.nombre).replace(/\.(pdf|xlsx)$/i, '').split(' ~ ');
+  return { archivo: x.nombre, recibo: (s[0] || '').replace(/^RECIBO\s*/i, ''), proveedor: s[1] || '', departamento: s[2] || '', bodega: s[3] || '', tipo: s[4] || '',
+    comprador: s[5] === 'SI', asistentes: s[6] === 'SI', formato: /\.xlsx$/i.test(x.nombre) ? 'xlsx' : 'pdf', usuario: x.usuario || '', usuario_email: x.email || '',
+    reenvio: / ~ REENVIO/.test(x.nombre), estado: estadoActual(x), emitido_en: new Date(x.ts).toISOString() };
+}
+function tocarLocal(nombre, cambios) { const h = store.get('hist', []), x = h.find(y => y.nombre === nombre); if (x) { Object.assign(x, cambios); store.set('hist', h); } }
+async function sincronizarNube() {
+  if (sincronizando || !navigator.onLine) return;
+  sincronizando = true;
+  try {
+    for (const x of store.get('hist', []).filter(y => y.usuario)) {   // solo recibos emitidos con usuario (las pruebas viejas no se suben)
+      const est = estadoActual(x);
+      if (!x.nube) {
+        const r = await fetch(NUBE + '?on_conflict=archivo', { method: 'POST', headers: sbH({ Prefer: 'resolution=ignore-duplicates,return=minimal' }), body: JSON.stringify([filaNube(x)]) });
+        if (!r.ok) throw new Error('nube ' + r.status);
+        tocarLocal(x.nombre, { nube: true, nubeEst: est });
+      }
+      if ((x.nube ? x.nubeEst : est) !== est) {
+        const r = await fetch(NUBE + '?archivo=eq.' + encodeURIComponent(x.nombre), { method: 'PATCH', headers: sbH({ Prefer: 'return=minimal' }),
+          body: JSON.stringify({ estado: est, confirmado_en: est === 'sharepoint' ? new Date().toISOString() : null }) });
+        if (!r.ok) throw new Error('nube ' + r.status);
+        tocarLocal(x.nombre, { nubeEst: est });
+      }
+    }
+    cargarNube();
+  } catch (e) { nubeError = true; } finally { sincronizando = false; }
+}
+async function cargarNube() {
+  try {
+    const r = await fetch(NUBE + '?select=*&order=emitido_en.desc&limit=2000', { headers: sbH() });
+    if (!r.ok) throw new Error('nube ' + r.status);
+    nubeRows = await r.json(); nubeError = false;
+  } catch (e) { nubeError = true; }
+  pintarHist();
+}
+function listaHist() {
+  const m = new Map();
+  (nubeRows || []).forEach(r => { const t = Date.parse(r.emitido_en), pend = r.estado !== 'sharepoint';
+    m.set(r.archivo, { recibo: r.recibo, nombre: r.archivo, ts: t, pend, dbx: r.estado === 'manual' ? 0 : t, estado: r.estado, usuario: r.usuario }); });
+  store.get('hist', []).forEach(x => { const c = m.get(x.nombre); m.set(x.nombre, Object.assign({}, c || {}, x, { local: true, usuario: x.usuario || (c && c.usuario) || '' })); });
+  return [...m.values()].sort((a, b) => b.ts - a.ts);
+}
+const origenHist = () => nubeRows ? 'en la nube' : nubeError ? 'solo de este equipo (sin conexión a la nube)' : 'de este equipo';
+setInterval(cargarNube, 60000); setInterval(sincronizarNube, 30000); window.addEventListener('online', sincronizarNube);
+
+/* ---- Dropbox conectado una sola vez en el servidor (Supabase · función recibos-dropbox) ---- */
+const SRV = SB_URL + '/functions/v1/recibos-dropbox';
+async function subirDropbox(buf, arg) {
+  if (srvOn) return fetch(SRV, { method: 'POST', body: buf, headers: { 'x-op': 'subir', 'x-arg': arg, 'Content-Type': 'application/octet-stream' } });
+  if (Date.now() >= dbxAcceso.vence) await dbxToken({ grant_type: 'refresh_token', refresh_token: store.get('dbxRefresh', '') });
+  return fetch('https://content.dropboxapi.com/2/files/upload', { method: 'POST', body: buf,
+    headers: { Authorization: 'Bearer ' + dbxAcceso.token, 'Dropbox-API-Arg': arg, 'Content-Type': 'application/octet-stream' } });
+}
+async function srvPing() {
+  try { const r = await fetch(SRV, { method: 'POST', headers: { 'x-op': 'ping' } }); srvOn = r.ok && !!(await r.json()).dropbox; } catch (e) { srvOn = false; }
+  pintarDbx(); refresh(); if (srvOn) revisarConfirmaciones();
+}
+async function patchNube(nombre) {
+  try { await fetch(NUBE + '?archivo=eq.' + encodeURIComponent(nombre), { method: 'PATCH', headers: sbH({ Prefer: 'return=minimal' }), body: JSON.stringify({ estado: 'sharepoint', confirmado_en: new Date().toISOString() }) }); } catch (e) {}
+}
+$('#dbxKey').onclick = async () => {
+  try { await navigator.clipboard.writeText(store.get('dbxRefresh', '')); dialog({ tipo: 'ok', titulo: 'Clave copiada', texto: 'Pégala en Supabase como DROPBOX_REFRESH_TOKEN. Es secreta: no la compartas ni la guardes en otro sitio.' }); }
+  catch (e) { dialog({ tipo: 'err', titulo: 'No se pudo copiar', texto: e.message }); }
+};
+
 /* ================= Asistente por pasos (ventanas) ================= */
 function irPaso(n) {
   paso = n;
@@ -1678,21 +1937,21 @@ $('#ok2').onclick = () => { if (listo()) irPaso(3); };
 $('#back3').onclick = () => irPaso(2);
 $('#histDe').oninput = $('#histA').oninput = pintarHist;
 $('#histClr').onclick = () => { $('#histQ').value = ''; pintarHist(); $('#histQ').focus(); };
-$('#histXls').onclick = () => {
+function exportarCSV() {
   const { res } = filtrosHist();
   const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"', z = n => String(n).padStart(2, '0');
   const filas = res.map(x => {
     const s = String(x.nombre).replace(/\.(pdf|xlsx)$/i, '').split(' ~ '), d = new Date(x.ts), e = estadoHist(x)[1].replace(' ✓', '');
     return [d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()), z(d.getHours()) + ':' + z(d.getMinutes()), (s[0] || '').replace(/^RECIBO\s*/i, ''),
-      s[1] || '', s[2] || '', s[3] || '', s[4] || '', s[5] || '', s[6] || '', e, x.nombre].map(q).join(',');
+      s[1] || '', s[2] || '', s[3] || '', s[4] || '', s[5] || '', s[6] || '', x.usuario || usuarioDe(x.nombre), e, x.nombre].map(q).join(',');
   });
-  const cab = ['Fecha', 'Hora', 'Recibo', 'Proveedor', 'Departamento', 'Bodega', 'Tipo', 'Comprador', 'Asistentes', 'Estado', 'Archivo'].map(q).join(',');
+  const cab = ['Fecha', 'Hora', 'Recibo', 'Proveedor', 'Departamento', 'Bodega', 'Tipo', 'Comprador', 'Asistentes', 'Emitido por', 'Estado', 'Archivo'].map(q).join(',');
   const hoy = new Date();
   descargar('historial_recibos_' + hoy.getFullYear() + z(hoy.getMonth() + 1) + z(hoy.getDate()) + '.csv', 'text/csv;charset=utf-8', '\ufeffsep=,\r\n' + [cab, ...filas].join('\r\n'));
-};
+}
 
 /* ================= Inicio ================= */
-fillDeptos(); renderKv(); pintarRecientes(); refresh(); pintarDbx(); irPaso(0);
+fillDeptos(); renderKv(); pintarRecientes(); refresh(); pintarDbx(); irPaso(0); pintarCola(); pintarUsuario(); cargarNube(); sincronizarNube(); srvPing(); if (!usuario()) abrirUsuario();
 window.RT = { dialog, buscarCodigo, parseRecibo, detectDepto, buildName, limpiar, norm, listo, state, getListas: () => LISTAS };
 </script>
 </body>
