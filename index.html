@@ -43635,21 +43635,30 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
     setTimeout(etiquetaDisc,800);
   })();
   function setPrueba(v){ try{ localStorage.setItem(LS_PRUEBA,v?'1':'0'); }catch(e){} }
+  function srvBase(){ var c=window._sb; return ((c&&c.supabaseUrl)||'https://kgrunsunahooitmqzaaq.supabase.co'); }
   function srvUrl(){ var c=window._sb; return ((c&&c.supabaseUrl)||'https://kgrunsunahooitmqzaaq.supabase.co')+'/functions/v1/recibos-dropbox'; }
   async function dbxSubirEmb(nombre,txt){
-    var buf=new TextEncoder().encode(txt);
+    var buf=new TextEncoder().encode(txt), base=srvBase();
     var arg=JSON.stringify({path:DBX_EMB+'/'+nombre,mode:'overwrite',mute:true}).replace(/[\u007f-\uffff]/g,function(c){ return '\\u'+('0000'+c.charCodeAt(0).toString(16)).slice(-4); });
-    var fallo;
-    for(var i=1;i<=3;i++){
-      try{
-        var r=await fetch(srvUrl(),{method:'POST',body:buf,headers:{'x-op':'subir','x-arg':arg,'Content-Type':'application/octet-stream'}});
-        if(!r.ok) throw new Error('Dropbox respondió '+r.status);
-        var j=await r.json();
-        if(j && j.size===buf.byteLength) return j;
-        throw new Error('el archivo llegó incompleto');
-      }catch(e){ fallo=e; if(i<3) await new Promise(function(ok){ setTimeout(ok,2000*i); }); }
+    var vias=[
+      {url:base+'/functions/v1/embarques-dropbox',h:{'x-op':'subir','x-nombre':encodeURIComponent(nombre)}},   // función propia de embarques
+      {url:base+'/functions/v1/recibos-dropbox',h:{'x-op':'subir','x-arg':arg}}                                // respaldo: la de recibos
+    ], fallo=null;
+    for(var v=0; v<vias.length; v++){
+      for(var i=1;i<=2;i++){
+        try{
+          var h=Object.assign({'Content-Type':'application/octet-stream'},vias[v].h);
+          var r=await fetch(vias[v].url,{method:'POST',body:buf,headers:h});
+          if(r.status===404){ fallo=new Error('la función '+vias[v].url.split('/').pop()+' no está desplegada'); break; }
+          if(!r.ok){ var t=''; try{ t=(await r.text()).replace(/\s+/g,' ').slice(0,220); }catch(e){} var er=new Error(vias[v].url.split('/').pop()+' respondió '+r.status+(t?': '+t:'')); er.fatal=true; throw er; }
+          var j=await r.json();
+          if(j && j.size===buf.byteLength) return j;
+          throw new Error('el archivo llegó incompleto');
+        }catch(e){ fallo=e; if(e.fatal) break; if(i<2) await new Promise(function(ok){ setTimeout(ok,1500); }); }
+      }
+      if(fallo && fallo.fatal && v===0) continue;   // rechazada por la función propia: probar el respaldo
     }
-    throw fallo;
+    throw fallo||new Error('sin respuesta');
   }
   function urlEmbarque(carpeta,prueba){
     var d=new Date(), ruta='/sites/MERCANCIAENTRANSITO/Documentos compartidos/General/EMBARQUES/EMBARQUES - LIQUIDACIONES/EMBARQUES - '+d.getFullYear()+'/'+(prueba?'PRUEBAS':'Mes #'+pad2(d.getMonth()+1)+' - Embarques '+MESES[d.getMonth()]+' '+d.getFullYear())+'/'+carpeta;
@@ -43758,7 +43767,7 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
       if(g.total>0){ m.departamentos=g.deps; m.totalFacturas=g.total; }
     }catch(e){} return m;
   }
-  function bandeja(){
+  function bandeja(){ css();
     var old=document.getElementById('_ns_band'); if(old) old.remove();
     var o=pendGet(), ks=Object.keys(o).sort(function(a,b){ return (o[b].t||0)-(o[a].t||0); });
     var ov=document.createElement('div'); ov.id='_ns_band';
@@ -43806,7 +43815,7 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
     var s=document.createElement('style');
     s.textContent='@keyframes _nsDots{0%,20%{opacity:.2}50%{opacity:1}100%{opacity:.2}}'
       +'#_ns_ov .ns-d span{animation:_nsDots 1.2s infinite;display:inline-block}#_ns_ov .ns-d span:nth-child(2){animation-delay:.2s}#_ns_ov .ns-d span:nth-child(3){animation-delay:.4s}'
-      +'#_ns_ov button{font-family:inherit}';
+      +'#_ns_ov button{font-family:inherit}'+'#_ns_ov>div,#_ns_band>div{background:#08303a!important;color:#f1fffc!important;border-color:#17697a!important}'+'#_ns_ov>div *,#_ns_band>div *{color:#f1fffc!important}'+'#_ns_ov button[style*="background:#2de2c9"],#_ns_band button[style*="background:#2de2c9"]{color:#04252b!important}'+'#_ns_ov #_ns_st[data-t="ok"]{color:#2de2c9!important}#_ns_ov #_ns_st[data-t="warn"]{color:#ffd08a!important}#_ns_ov #_ns_st[data-t="err"]{color:#ffb4b4!important}'+'#_ns_ov [style*="color:#ffd08a"],#_ns_band [style*="color:#ffd08a"]{color:#ffd08a!important}'+'#_ns_ov input[type=datetime-local]{background:#04252b!important;color:#f1fffc!important;color-scheme:dark}'+'#_ns_ov #_ns_nom{background:#04252b!important}';
     document.head.appendChild(s);
   }
   function panel(m,carpeta,nota,sinAuto){
@@ -43859,7 +43868,7 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
     $('_ns_ok').onclick=function(){ marcar(String(m.embarque),m); var _p2=pendGet(); delete _p2[String(m.embarque)]; pendSet(_p2); nubeDel(String(m.embarque)); cerrar(); toast('📨 Listo. El correo sale en cerca de 1 minuto cuando el flujo detecte el archivo.','green',6000); };
 
     var _urlCarp=urlEmbarque(carpeta,esPrueba());
-    function estado(t,c){ var e=$('_ns_st'); if(e){ e.innerHTML=t; e.style.color=c||''; } }
+    function estado(t,c){ var e=$('_ns_st'); if(e){ e.innerHTML=t; e.style.color=c||''; e.setAttribute('data-t',c==='#2de2c9'?'ok':(c==='#ffb4b4'?'err':'warn')); } }
     function accion(carp,rt){ var a=$('_ns_acc'); if(!a) return; a.style.display='flex'; $('_ns_carp').style.display=carp?'':'none'; $('_ns_rt').style.display=rt?'':'none'; }
     $('_ns_carp').onclick=function(){ try{ window.open(urlEmbarque(carpeta,esPrueba()),'_blank','noopener'); }catch(e){} };
     $('_ns_rt').onclick=function(){ enviarAuto(); };
