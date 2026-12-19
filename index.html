@@ -43779,7 +43779,7 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
     document.body.appendChild(ov);
     ov.querySelector('#_nb_x').onclick=function(){ ov.remove(); };
     ov.addEventListener('click',function(e){ if(e.target===ov) ov.remove(); });
-    ov.querySelectorAll('[data-abrir]').forEach(function(b){ b.onclick=function(){ var x=pendGet()[b.getAttribute('data-abrir')]; ov.remove(); if(x){ var mm=refrescarDesdeRegistro(x.m); panel(mm,x.carpeta,x.nota); } }; });
+    ov.querySelectorAll('[data-abrir]').forEach(function(b){ b.onclick=function(){ var x=pendGet()[b.getAttribute('data-abrir')]; ov.remove(); if(x){ var mm=refrescarDesdeRegistro(x.m); panel(mm,x.carpeta,x.nota,true); } }; });
     ov.querySelectorAll('[data-quitar]').forEach(function(b){ b.onclick=function(){ var k=b.getAttribute('data-quitar'); if(!confirm('¿Descartar la notificación pendiente del embarque #'+k+'?\n\nNo se enviará ningún correo.')) return; var p=pendGet(); delete p[k]; pendSet(p); nubeDel(k); chip(); bandeja(); }; });
   }
   function pendUltimo(){ var o=pendGet(), ks=Object.keys(o); if(!ks.length) return null; ks.sort(function(a,b){ return (o[a].t||0)-(o[b].t||0); }); return o[ks[ks.length-1]]; }
@@ -43809,7 +43809,7 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
       +'#_ns_ov button{font-family:inherit}';
     document.head.appendChild(s);
   }
-  function panel(m,carpeta,nota){
+  function panel(m,carpeta,nota,sinAuto){
     css();
     var old=document.getElementById('_ns_ov'); if(old) old.remove();
     var _pe=pendGet(); _pe[String(m.embarque)]={t:Date.now(),m:m,carpeta:carpeta,nota:nota||'',origen:'index'}; pendSet(_pe); nubePut(String(m.embarque),_pe[String(m.embarque)]);   // queda pendiente hasta confirmar
@@ -43897,7 +43897,7 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
         accion(false,true); if(rt) rt.textContent='↻ Reintentar'; var d=$('_ns_man'); if(d) d.open=true;
       }
     }
-    if(discreto()){ estado('🔒 Modo discreto: elige prueba o programación y toca «Enviar».','#ffd08a'); accion(false,true); } else enviarAuto();
+    if(discreto()){ estado('🔒 Modo discreto: elige prueba o programación y toca «Enviar».','#ffd08a'); accion(false,true); } else if(sinAuto){ estado('📨 Pendiente de emitir. Toca «Enviar» para emitirla ahora.','#ffd08a'); accion(false,true); } else enviarAuto();
     return ov;
   }
 
@@ -43951,7 +43951,7 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
         m.actualizacion=true; m.cambios=cambios;
         nota='Actualización ('+cambios.join('; ')+'). El nombre cambió: se creará una carpeta nueva con el nombre actualizado (la anterior, bórrala o renómbrala a mano en SharePoint).';
       }
-      panel(m,carpeta,nota);
+      panel(m,carpeta,nota,!!forzar);
       return {ok:true,carpeta:carpeta,panel:true};                    // no bloquea el guardado: el panel queda en espera
     }catch(e){
       console.warn('embSP:',e); try{ await dialogo('No se pudo preparar la notificación del embarque',String(e&&e.message||e),['Entendido']); }catch(x){}
