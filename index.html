@@ -43561,7 +43561,7 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
 </script>
 <script id="emb-sharepoint-notif">
 /* ═══ 📨 Notificación de embarque (index) — MODO MANUAL SharePoint Online (nov-2026)
-   Sin carpeta sincronizada de OneDrive. Al PROCESAR el embarque se abre un panel que:
+   Sin carpeta sincronizada de OneDrive. (dic-2026) AHORA ES AUTOMÁTICO: el aviso se sube solo a Dropbox y el flujo arma las carpetas en SharePoint; el modo manual queda de respaldo. Al PROCESAR el embarque se abre un panel que:
    1) da el nombre estándar «Embarque NNNNN - N CTNS - CORREDOR (E|Z)» para copiar,
    2) abre SharePoint en el navegador (enlace configurable, se recuerda),
    3) muestra el archivo de aviso (.json) con ESE mismo nombre para ARRASTRARLO a la carpeta (lo que dispara el flujo de Power Automate; solo dispara con el .json),
@@ -43605,6 +43605,56 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
   function mesKey(d){ return d.getFullYear()+'-'+pad2(d.getMonth()+1); }
   function urlAuto(){ var d=new Date(), ruta='/sites/MERCANCIAENTRANSITO/Documentos compartidos/General/EMBARQUES/EMBARQUES - LIQUIDACIONES/EMBARQUES - '+d.getFullYear()+'/Mes #'+pad2(d.getMonth()+1)+' - Embarques '+MESES[d.getMonth()]+' '+d.getFullYear();
     return 'https://gphdomain.sharepoint.com/sites/MERCANCIAENTRANSITO/Documentos%20compartidos/Forms/AllItems.aspx?id='+encodeURIComponent(ruta); }
+
+  /* (dic-2026) ENVÍO AUTOMÁTICO: el aviso .json se sube a Dropbox (/pendientes_embarques) por la función de Supabase ya conectada para Recibos.
+     El flujo «EMBARQUES - Dropbox a SharePoint» crea en SharePoint la carpeta del embarque, la subcarpeta «01. TRÁMITE DE EMBARQUE - N CTNS»
+     y deja el .json dentro; ese archivo nuevo dispara el flujo de correo de siempre. */
+  var DBX_EMB='/pendientes_embarques', LS_PRUEBA='_embSP_prueba_v1';
+  var SS_DISC='_embSP_disc_v1';
+  function discreto(){ try{ var t=parseInt(sessionStorage.getItem(SS_DISC)||'0',10); return t>0 && Date.now()-t<4*3600*1000; }catch(e){ return false; } }   // dura la pestaña y máx. 4 h
+  function setDiscreto(v){ try{ if(v) sessionStorage.setItem(SS_DISC,String(Date.now())); else sessionStorage.removeItem(SS_DISC); }catch(e){} }
+  function esPrueba(){ if(!discreto()) return false; try{ return localStorage.getItem(LS_PRUEBA)!=='0'; }catch(e){ return true; } }   // solo existe en modo discreto; ahí arranca activada
+  function stampProg(v){ return String(v||'').replace(/[^0-9]/g,'').slice(0,12); }   // 2026-12-22T08:00 -> 202612220800
+  /* Gesto secreto en la pantalla de entrada: 5 toques seguidos al icono o al título = modo discreto (otros 5 lo apagan) */
+  function etiquetaDisc(){
+    try{
+      var t=document.querySelector('.splash-title'); if(!t) return;
+      var l=document.getElementById('_disc_lbl');
+      if(!discreto()){ if(l) l.remove(); return; }
+      if(!l){ l=document.createElement('div'); l.id='_disc_lbl'; l.style.cssText='font-size:12px;opacity:.75;margin:6px 0 0;text-align:left'; t.parentNode.insertBefore(l,t.nextSibling); }
+      l.textContent='🔒 Ingresando en modo discreto';
+    }catch(e){}
+  }
+  (function(){
+    var n=0,t0=0;
+    document.addEventListener('click',function(e){
+      var el=e.target&&e.target.closest&&e.target.closest('.splash-icon,.splash-title'); if(!el) return;
+      var now=Date.now(); if(now-t0>1500) n=0; t0=now; n++;
+      if(n>=5){ n=0; var on=!discreto(); setDiscreto(on); etiquetaDisc(); toast(on?'🔒 Ingresando en modo discreto':'Modo normal','blue',3000); }
+    },true);
+    setTimeout(etiquetaDisc,800);
+  })();
+  function setPrueba(v){ try{ localStorage.setItem(LS_PRUEBA,v?'1':'0'); }catch(e){} }
+  function srvUrl(){ var c=window._sb; return ((c&&c.supabaseUrl)||'https://kgrunsunahooitmqzaaq.supabase.co')+'/functions/v1/recibos-dropbox'; }
+  async function dbxSubirEmb(nombre,txt){
+    var buf=new TextEncoder().encode(txt);
+    var arg=JSON.stringify({path:DBX_EMB+'/'+nombre,mode:'overwrite',mute:true}).replace(/[\u007f-\uffff]/g,function(c){ return '\\u'+('0000'+c.charCodeAt(0).toString(16)).slice(-4); });
+    var fallo;
+    for(var i=1;i<=3;i++){
+      try{
+        var r=await fetch(srvUrl(),{method:'POST',body:buf,headers:{'x-op':'subir','x-arg':arg,'Content-Type':'application/octet-stream'}});
+        if(!r.ok) throw new Error('Dropbox respondió '+r.status);
+        var j=await r.json();
+        if(j && j.size===buf.byteLength) return j;
+        throw new Error('el archivo llegó incompleto');
+      }catch(e){ fallo=e; if(i<3) await new Promise(function(ok){ setTimeout(ok,2000*i); }); }
+    }
+    throw fallo;
+  }
+  function urlEmbarque(carpeta,prueba){
+    var d=new Date(), ruta='/sites/MERCANCIAENTRANSITO/Documentos compartidos/General/EMBARQUES/EMBARQUES - LIQUIDACIONES/EMBARQUES - '+d.getFullYear()+'/'+(prueba?'PRUEBAS':'Mes #'+pad2(d.getMonth()+1)+' - Embarques '+MESES[d.getMonth()]+' '+d.getFullYear())+'/'+carpeta;
+    return 'https://gphdomain.sharepoint.com/sites/MERCANCIAENTRANSITO/Documentos%20compartidos/Forms/AllItems.aspx?id='+encodeURIComponent(ruta);
+  }
   function cfgLocal(){ var u=urls(); return {url:u.general||'', mes:u.generalMes||''}; }
   function urlActual(){ return cfgLocal().url||urlAuto(); }   // enlace guardado en configuración > carpeta del mes armada solita
   function avisoMes(){ var c=cfgLocal(); if(!c.url) return ''; return (c.mes && c.mes!==mesKey(new Date()))?('El enlace guardado es del mes '+c.mes+'. Actualízalo en Configuración › Notificación de embarque.'):''; }
@@ -43773,6 +43823,13 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
       +'<div style="font-size:17px;font-weight:800;margin-bottom:2px">📨 Notificación del embarque #'+esc(m.embarque)+'</div>'
       +'<div style="font-size:12px;opacity:.75;margin-bottom:12px">Ruta: Embarques › EMBARQUES - '+d.getFullYear()+' › Mes #'+pad2(d.getMonth()+1)+' - Embarques '+MESES[d.getMonth()]+' '+d.getFullYear()+'</div>'
       +(nota?'<div style="font-size:12px;color:#ffd08a;background:rgba(240,136,62,.12);border:1px solid rgba(240,136,62,.35);border-radius:8px;padding:8px 10px;margin-bottom:10px">'+esc(nota)+'</div>':'')
+      +(discreto()?'<div style="border:1px dashed #17697a;border-radius:10px;padding:8px 10px;margin:6px 0"><div style="font-size:11px;opacity:.7;margin-bottom:6px">🔒 Modo discreto</div>'
+        +'<label style="display:flex;gap:8px;align-items:flex-start;font-size:12px;cursor:pointer"><input type="checkbox" id="_ns_pr" style="margin-top:2px"'+(esPrueba()?' checked':'')+'><span>🧪 <b>Prueba</b>: el correo llega solo a provira@saks.com.pa y la carpeta va a «PRUEBAS».</span></label>'
+        +'<label style="display:block;font-size:12px;margin-top:8px">🕒 Programar envío (vacío = ahora)<input type="datetime-local" id="_ns_pg" style="display:block;margin-top:4px;width:100%;box-sizing:border-box;padding:7px;border-radius:8px;border:1px solid #17697a;background:#04252b;color:#f1fffc;font-family:inherit"></label>'
+        +'<div style="font-size:11px;opacity:.65;margin-top:4px">Programado: la carpeta, el aviso y el correo se crean recién a esa hora, no antes.</div></div>':'')
+      +'<div id="_ns_st" style="margin:6px 0 10px;padding:10px 12px;border-radius:10px;background:#04252b;border:1px solid #17697a;font-size:13px;line-height:1.4">⏳ Enviando a Dropbox…</div>'
+      +'<div id="_ns_acc" style="display:none;gap:8px;flex-wrap:wrap;margin-bottom:10px"><button id="_ns_carp" style="'+P+'">📂 Abrir carpeta en SharePoint</button><button id="_ns_rt" style="'+S+'">▶ Enviar</button></div>'
+      +'<details id="_ns_man" style="margin-top:6px"><summary style="cursor:pointer;font-size:12px;opacity:.8">Modo manual (respaldo)</summary>'
       +'<div style="font-size:12px;font-weight:700;margin:6px 0 4px">1 · Nombre de la carpeta</div>'
       +'<div style="display:flex;gap:8px;align-items:stretch"><div id="_ns_nom" style="flex:1;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;background:#04252b;border:1px solid #17697a;border-radius:8px;padding:9px 10px;word-break:break-all;user-select:all">'+esc(carpeta)+'</div>'
       +'<button id="_ns_cp" style="'+S+'">Copiar</button></div>'
@@ -43784,7 +43841,8 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
       +'<div style="display:flex;gap:8px;align-items:center;margin-top:6px"><button id="_ns_dl" style="'+P+'">⬇ Descargar «'+esc(nombreArch)+'»</button></div>'
       +'<div style="font-size:11px;opacity:.7;margin-top:4px">Al descargar, arrastra el archivo desde la barra de descargas de Chrome (⬇ arriba a la derecha) hasta la carpeta abierta en SharePoint.</div>'
       +'<div style="font-size:11px;opacity:.7;margin-top:4px">Conserva el nombre (empieza con Emb#). La carpeta se llama «Embarque…» para que no dispare nada; solo este .json envía el correo.</div>'
-      +'<div class="ns-d" style="margin:14px 0 10px;font-size:13px;opacity:.9">Esperando confirmación<span>.</span><span>.</span><span>.</span></div>'
+      +'</details>'
+      +'<div id="_ns_wait" class="ns-d" style="margin:14px 0 10px;font-size:13px;opacity:.9">Esperando confirmación<span>.</span><span>.</span><span>.</span></div>'
       +'<div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap"><button id="_ns_no" style="'+S+'">Ahora no</button><button id="_ns_ok" style="'+P+'">✅ Ya lo subí</button></div>'
       +'</div>';
     document.body.appendChild(ov);
@@ -43799,6 +43857,47 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
     $('_ns_dl').onclick=function(){ descargar(nombreArch,JSON.stringify(m,null,2)); };
     $('_ns_no').onclick=function(){ cerrar(); toast('📨 Queda pendiente: toca el aviso «Notificación pendiente» o el botón 📂 cuando quieras emitirla','blue',5000); };
     $('_ns_ok').onclick=function(){ marcar(String(m.embarque),m); var _p2=pendGet(); delete _p2[String(m.embarque)]; pendSet(_p2); nubeDel(String(m.embarque)); cerrar(); toast('📨 Listo. El correo sale en cerca de 1 minuto cuando el flujo detecte el archivo.','green',6000); };
+
+    var _urlCarp=urlEmbarque(carpeta,esPrueba());
+    function estado(t,c){ var e=$('_ns_st'); if(e){ e.innerHTML=t; e.style.color=c||''; } }
+    function accion(carp,rt){ var a=$('_ns_acc'); if(!a) return; a.style.display='flex'; $('_ns_carp').style.display=carp?'':'none'; $('_ns_rt').style.display=rt?'':'none'; }
+    $('_ns_carp').onclick=function(){ try{ window.open(urlEmbarque(carpeta,esPrueba()),'_blank','noopener'); }catch(e){} };
+    $('_ns_rt').onclick=function(){ enviarAuto(); };
+    var _pr=$('_ns_pr'); if(_pr) _pr.onchange=function(){ setPrueba(_pr.checked); estado(_pr.checked?'🧪 Prueba activada. Toca «Enviar» para probar.':'⚠ Prueba DESACTIVADA: el próximo envío llega a Tráfico. Toca «Enviar» para el envío real.',_pr.checked?'#ffd08a':'#ffb4b4'); accion(false,true); };
+    async function enviarAuto(){
+      var prueba=esPrueba(), pg=$('_ns_pg'), prog='', cuando='';
+      if(discreto() && pg && pg.value){
+        var f=new Date(pg.value);
+        if(isNaN(f.getTime()) || f.getTime()<=Date.now()+60000){ estado('⚠ La fecha programada debe ser futura.','#ffb4b4'); accion(false,true); return; }
+        prog=stampProg(pg.value); cuando=f.toLocaleString('es-PA',{weekday:'long',day:'numeric',month:'long',hour:'numeric',minute:'2-digit'});
+      }
+      var nom=prog?('PROG_'+prog+'_'+nombreArch):nombreArch;
+      var rt=$('_ns_rt'); if(rt) rt.textContent='↻ Enviar de nuevo';
+      accion(false,false); estado('⏳ Enviando a Dropbox'+(prueba?' (PRUEBA)':'')+'…','#ffd08a');
+      try{
+        await dbxSubirEmb(nom,JSON.stringify(prueba?Object.assign({},m,{prueba:true}):m,null,2));
+        var w=$('_ns_wait'), ok=$('_ns_ok'), no=$('_ns_no'); if(w) w.style.display='none'; if(ok) ok.style.display='none';
+        if(prueba){
+          estado('🧪 PRUEBA '+(prog?'programada para '+esc(cuando):'enviada')+'. '+(prog?'':'En 1–2 min ')+'llega el correo solo a provira@saks.com.pa y la carpeta aparece en «PRUEBAS». El embarque sigue pendiente (no se marcó como emitido). Para el envío real: desmarca «Prueba» y toca «Enviar de nuevo».','#ffd08a');
+          accion(!prog,true);
+        }else{
+          marcar(String(m.embarque),m); var _p3=pendGet(); delete _p3[String(m.embarque)]; pendSet(_p3); nubeDel(String(m.embarque)); chip();
+          if(prog){
+            estado('🕒 Programado para '+esc(cuando)+' (hora de Panamá). Hasta entonces no se crea nada en SharePoint ni sale ningún correo. Para cancelarlo, borra «'+esc(nom)+'» de la carpeta pendientes_embarques de Dropbox.','#2de2c9');
+            accion(false,false);
+          }else{
+            estado('✅ Enviado. En 1–2 min el flujo crea en SharePoint la carpeta «'+esc(carpeta)+'», su subcarpeta «01. TRÁMITE DE EMBARQUE - '+esc(m.cantidad)+' CTNS» y el aviso, y sale el correo a Tráfico.','#2de2c9');
+            accion(true,false);
+          }
+          if(no){ no.textContent='Cerrar'; no.onclick=function(){ cerrar(); }; }
+          toast(prog?'🕒 Envío programado':'📨 Embarque enviado a SharePoint automáticamente','green',5000);
+        }
+      }catch(e){
+        estado('⚠ No se pudo enviar automático ('+esc(e&&e.message||e)+'). Reintenta, o usa el modo manual de abajo.','#ffb4b4');
+        accion(false,true); if(rt) rt.textContent='↻ Reintentar'; var d=$('_ns_man'); if(d) d.open=true;
+      }
+    }
+    if(discreto()){ estado('🔒 Modo discreto: elige prueba o programación y toca «Enviar».','#ffd08a'); accion(false,true); } else enviarAuto();
     return ov;
   }
 
@@ -43850,7 +43949,7 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
       }
       if(cambios.length){
         m.actualizacion=true; m.cambios=cambios;
-        nota='Actualización ('+cambios.join('; ')+'). El nombre cambió: crea la carpeta nueva (o renombra la anterior) y sube el aviso nuevo; el flujo solo dispara con archivos NUEVOS.';
+        nota='Actualización ('+cambios.join('; ')+'). El nombre cambió: se creará una carpeta nueva con el nombre actualizado (la anterior, bórrala o renómbrala a mano en SharePoint).';
       }
       panel(m,carpeta,nota);
       return {ok:true,carpeta:carpeta,panel:true};                    // no bloquea el guardado: el panel queda en espera
