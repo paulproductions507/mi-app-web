@@ -2800,7 +2800,23 @@ function parcVisible() { const u = usuario(); return PARC_PUBLICO === true || !!
 function setParc(abierto) { if (abierto) irVista('parciales', false); }
 $('#parcQ').oninput = parcPintar;
 $('#parcClr').onclick = () => { $('#parcQ').value = ''; parcPintar(); $('#parcQ').focus(); };
-$('#parcNuevo').onclick = () => { if (!vigilarSesion()) return; pwAbrir(); };
+let parcClickTs = 0;
+function parcFalla(txt) { dialog({ tipo: 'err', titulo: 'No se pudo abrir la solicitud de ajuste', texto: txt }); }
+addEventListener('error', e => { if (Date.now() - parcClickTs < 4000) parcFalla('Error del programa: ' + (e.message || e.error) + (e.lineno ? ' (línea ' + e.lineno + ')' : '')); });
+addEventListener('unhandledrejection', e => { if (Date.now() - parcClickTs < 4000) parcFalla('Error: ' + (e.reason && e.reason.message || e.reason)); });
+$('#parcNuevo').onclick = () => {
+  parcClickTs = Date.now(); let paso = 'sesión';
+  try {
+    toast('Abriendo solicitud…');
+    if (!vigilarSesion()) { toast('Tu sesión venció: escribe el PIN y vuelve a presionar'); return; }
+    paso = 'abrir la ventana'; pwAbrir();
+    paso = 'mostrar la ventana';
+    const w = $('#pwBack'); if (w.parentElement !== document.body) document.body.appendChild(w);
+    const r = w.querySelector('.wiz').getBoundingClientRect();
+    if (!r.width || !r.height) throw new Error('la ventana se abrió pero no tiene tamaño');
+    setTimeout(() => { if ($('#pwBack').hidden && Date.now() - parcClickTs < 2000) parcFalla('La ventana se abrió y se cerró sola. Sesión válida: ' + sesionValida() + ' · usuario: ' + ((usuario() || {}).nombre || 'ninguno')); }, 900);
+  } catch (e) { parcFalla('Falló al ' + paso + ': ' + String(e && e.message || e)); }
+};
 $('#pwX').onclick = pwCerrar;
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#pwBack').hidden && $('#dlgBack').hidden) pwCerrar(); else if (e.key === 'Escape' && $('#app').classList.contains('drawer')) cerrarDrawer(); });
 
@@ -2835,7 +2851,7 @@ $('#histBtn').addEventListener('click', () => irVista('completado'), true);
 function parcMostrar() {
   const ver = parcVisible(), u = usuario();
   $('#navParc').hidden = !ver; $('#navNotif').hidden = !ver;
-  $('#railUser').textContent = u && u.nombre ? u.nombre + (ver ? ' · administrador' : '') : '';
+  $('#railUser').textContent = u && u.nombre ? u.nombre + (ver ? ' · administrador · rev. 20-dic-C' : '') : '';
   if (!ver) { if (vistaActual !== 'completado') irVista('completado', false); if (!$('#pwBack').hidden) pwCerrar(); }
 }
 setInterval(parcMostrar, 1500);
