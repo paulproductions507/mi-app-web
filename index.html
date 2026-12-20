@@ -43660,8 +43660,8 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
     }
     throw fallo||new Error('sin respuesta');
   }
-  function urlEmbarque(carpeta,prueba){
-    var d=new Date(), ruta='/sites/MERCANCIAENTRANSITO/Documentos compartidos/General/EMBARQUES/EMBARQUES - LIQUIDACIONES/EMBARQUES - '+d.getFullYear()+'/'+(prueba?'PRUEBAS':'Mes #'+pad2(d.getMonth()+1)+' - Embarques '+MESES[d.getMonth()]+' '+d.getFullYear())+'/'+carpeta;
+  function urlEmbarque(carpeta,prueba,fecha){
+    var d=fecha?new Date(fecha):new Date(), ruta='/sites/MERCANCIAENTRANSITO/Documentos compartidos/General/EMBARQUES/EMBARQUES - LIQUIDACIONES/EMBARQUES - '+d.getFullYear()+'/'+(prueba?'PRUEBAS':'Mes #'+pad2(d.getMonth()+1)+' - Embarques '+MESES[d.getMonth()]+' '+d.getFullYear())+'/'+carpeta;
     return 'https://gphdomain.sharepoint.com/sites/MERCANCIAENTRANSITO/Documentos%20compartidos/Forms/AllItems.aspx?id='+encodeURIComponent(ruta);
   }
   function cfgLocal(){ var u=urls(); return {url:u.general||'', mes:u.generalMes||''}; }
@@ -43719,7 +43719,7 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
     var L=['AVISO DE EMBARQUE — '+carpeta,'', 'Embarque: '+m.embarque, 'Cartones: '+m.cantidad, 'Corredor: '+m.corredor,
       'Tipo proveedor: '+m.tipoProveedor, 'Tipo embarque: '+m.tipoEmbarque, 'Tipo carga: '+m.tipoCarga,
       'Total facturas de mercancía: '+m.totalFacturas, '', 'Facturas por departamento:'];
-    (m.departamentos||[]).forEach(function(x){ L.push('  - '+x.departamento+': '+x.facturas); });
+    (m.departamentos||[]).forEach(function(x){ L.push('  - '+x.departamento+': '+x.facturas+(x.pctValor!=null?' · '+x.pctValor+'% del valor':'')); });
     if(m.actualizacion) L.push('','ACTUALIZACIÓN: '+(m.cambios||[]).join('; '));
     L.push('','Generado: '+m.generado);
     return L.join('\r\n');
@@ -43823,7 +43823,7 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
     var old=document.getElementById('_ns_ov'); if(old) old.remove();
     var _pe=pendGet(); _pe[String(m.embarque)]={t:Date.now(),m:m,carpeta:carpeta,nota:nota||'',origen:'index'}; pendSet(_pe); nubePut(String(m.embarque),_pe[String(m.embarque)]);   // queda pendiente hasta confirmar
     setAbierto(true); chip();
-    var d=new Date(), nombreArch='Emb#'+String(carpeta).replace(/^(Embarque\s+|Emb#)/i,'')+'.json';   // el .json empieza con Emb# (dispara el flujo); la carpeta se llama «Embarque …» (no dispara)
+    var d=new Date(m.generado||Date.now()), nombreArch='Emb#'+String(carpeta).replace(/^(Embarque\s+|Emb#)/i,'')+'.json';   // el .json empieza con Emb# (dispara el flujo); la carpeta se llama «Embarque …» (no dispara)
     var ov=document.createElement('div'); ov.id='_ns_ov';
     ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.62);z-index:2147483000;display:flex;align-items:center;justify-content:center;padding:14px;font-family:system-ui,sans-serif';
     var B='padding:9px 14px;border-radius:9px;cursor:pointer;font-size:13px;font-weight:700;';
@@ -43867,10 +43867,10 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
     $('_ns_no').onclick=function(){ cerrar(); toast('📨 Queda pendiente: toca el aviso «Notificación pendiente» o el botón 📂 cuando quieras emitirla','blue',5000); };
     $('_ns_ok').onclick=function(){ marcar(String(m.embarque),m); var _p2=pendGet(); delete _p2[String(m.embarque)]; pendSet(_p2); nubeDel(String(m.embarque)); cerrar(); toast('📨 Listo. El correo sale en cerca de 1 minuto cuando el flujo detecte el archivo.','green',6000); };
 
-    var _urlCarp=urlEmbarque(carpeta,esPrueba());
+    var _urlCarp=urlEmbarque(carpeta,esPrueba(),m.generado);
     function estado(t,c){ var e=$('_ns_st'); if(e){ e.innerHTML=t; e.style.color=c||''; e.setAttribute('data-t',c==='#2de2c9'?'ok':(c==='#ffb4b4'?'err':'warn')); } }
     function accion(carp,rt){ var a=$('_ns_acc'); if(!a) return; a.style.display='flex'; $('_ns_carp').style.display=carp?'':'none'; $('_ns_rt').style.display=rt?'':'none'; }
-    $('_ns_carp').onclick=function(){ try{ window.open(urlEmbarque(carpeta,esPrueba()),'_blank','noopener'); }catch(e){} };
+    $('_ns_carp').onclick=function(){ try{ window.open(urlEmbarque(carpeta,esPrueba(),m.generado),'_blank','noopener'); }catch(e){} };
     $('_ns_rt').onclick=function(){ enviarAuto(); };
     var _pr=$('_ns_pr'); if(_pr) _pr.onchange=function(){ setPrueba(_pr.checked); estado(_pr.checked?'🧪 Prueba activada. Toca «Enviar» para probar.':'⚠ Prueba DESACTIVADA: el próximo envío llega a Tráfico. Toca «Enviar» para el envío real.',_pr.checked?'#ffd08a':'#ffb4b4'); accion(false,true); };
     async function enviarAuto(){
@@ -43933,13 +43933,16 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
     var merc=lineas.filter(function(l){ return l && (l.tipoFac||'mercancia')==='mercancia'; }), por={};
     merc.forEach(function(l){
       var d=String(fDept(l)||'').trim().toUpperCase()||'SIN DEPARTAMENTO', f=String(fNum(l)||'').trim();
-      var o=por[d]||(por[d]={set:{},sinNum:0});
+      var o=por[d]||(por[d]={set:{},sinNum:0,valor:0});
       if(f) o.set[f.toUpperCase()]=1; else o.sinNum++;
+      o.valor+=(Number(l.costo)>0?Number(l.costo):0);
     });
-    var deps=Object.keys(por).map(function(d){ return {departamento:d,facturas:Object.keys(por[d].set).length+por[d].sinNum}; })
-      .sort(function(a,b){ return b.facturas-a.facturas || (a.departamento<b.departamento?-1:1); });
+    var deps=Object.keys(por).map(function(d){ return {departamento:d,facturas:Object.keys(por[d].set).length+por[d].sinNum,valor:Math.round(por[d].valor*100)/100}; })
+      .sort(function(a,b){ return b.valor-a.valor || b.facturas-a.facturas || (a.departamento<b.departamento?-1:1); });   // lo que más pesa es el VALOR
     var _tot=deps.reduce(function(s,x){ return s+x.facturas; },0);
-    deps.forEach(function(x){ x.pct=_tot?Math.round(x.facturas*100/_tot):0; });   // % ya calculado: el flujo solo lo muestra
+    deps.forEach(function(x){ x.pct=_tot?Math.round(x.facturas*100/_tot):0; });
+    var _totV=deps.reduce(function(s,x){ return s+x.valor; },0);
+    deps.forEach(function(x){ x.pctValor=_totV>0?Math.round(x.valor*1000/_totV)/10:null; });   // % del valor de la mercancía (1 decimal)   // % ya calculado: el flujo solo lo muestra
     return {merc:merc,deps:deps,total:_tot};
   }
 
