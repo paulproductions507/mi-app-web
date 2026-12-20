@@ -1690,11 +1690,17 @@ async function dbxSubir(f, carpeta = DBX_CARPETA, nombre = f.name, min = 1024) {
   for (let intento = 1; intento <= 3; intento++) {
     try {
       const r = await subirDropbox(buf, arg);
-      if (!r.ok) { if (r.status === 401) dbxAcceso.vence = 0; throw new Error('Dropbox respondió ' + r.status); }
+      if (!r.ok) {
+        if (r.status === 401) dbxAcceso.vence = 0;
+        const det = (await r.text().catch(() => '')).replace(/\s+/g, ' ').trim().slice(0, 220);
+        const er = new Error('Dropbox respondió ' + r.status + (det ? ' · ' + det : '') + ' · carpeta ' + carpeta);
+        er.sinReintento = r.status >= 400 && r.status < 500 && r.status !== 401 && r.status !== 429;   // un 4xx igual no se arregla repitiendo
+        throw er;
+      }
       const j = await r.json();
       if (j.size === buf.byteLength && j.content_hash === hash) return j;
       throw new Error('El archivo llegó incompleto');
-    } catch (e) { fallo = e; if (!dbxConectado()) break; if (intento < 3) await new Promise(ok => setTimeout(ok, 2000 * intento)); }
+    } catch (e) { fallo = e; if (!dbxConectado() || e.sinReintento) break; if (intento < 3) await new Promise(ok => setTimeout(ok, 2000 * intento)); }
   }
   throw fallo;
 }
@@ -1729,7 +1735,8 @@ async function existe(path) {
   const r = await dbxApi('files/get_metadata', { path });
   if (r.ok) return true;
   if (r.status === 409) return false;
-  throw new Error('Dropbox respondió ' + r.status);
+  const det = (await r.text().catch(() => '')).replace(/\s+/g, ' ').trim().slice(0, 220);
+  throw new Error('Dropbox respondió ' + r.status + (det ? ' · ' + det : '') + ' · ' + path);
 }
 async function comprobar(p) {      // pendientes = falta el flujo · confirmados/.ok = ya está en SharePoint
   const enCola = await existe(DBX_CARPETA + '/' + p.nombre), ok = '/confirmados/' + p.nombre + '.ok';
@@ -2668,7 +2675,8 @@ async function parcEnviar(reg, etapa, archivos, correos) {
 async function parcReintentar(reg, env, boton) {
   boton.disabled = true; boton.textContent = 'Subiendo…';
   try {
-    if (await existe(DBX_CONF + '/' + env.json + '.ok')) { await parcMarcarOk(reg, env); return; }
+    let yaOk = false; try { yaOk = await existe(DBX_CONF + '/' + env.json + '.ok'); } catch (e) {}   // si no se puede consultar, igual se reintenta la subida
+    if (yaOk) { await parcMarcarOk(reg, env); return; }
     const payload = JSON.parse(await idb('readonly', st => st.get('pj:' + reg.id + ':' + env.json)) || 'null');
     if (!payload) throw new Error('Este equipo no guardó el envío original. Vuelve a hacer el paso desde el equipo donde se emitió.');
     const archivos = [];
@@ -2807,7 +2815,6 @@ addEventListener('unhandledrejection', e => { if (Date.now() - parcClickTs < 400
 $('#parcNuevo').onclick = () => {
   parcClickTs = Date.now(); let paso = 'sesión';
   try {
-    toast('Abriendo solicitud…');
     if (!vigilarSesion()) { toast('Tu sesión venció: escribe el PIN y vuelve a presionar'); return; }
     paso = 'abrir la ventana'; pwAbrir();
     paso = 'mostrar la ventana';
@@ -2851,7 +2858,7 @@ $('#histBtn').addEventListener('click', () => irVista('completado'), true);
 function parcMostrar() {
   const ver = parcVisible(), u = usuario();
   $('#navParc').hidden = !ver; $('#navNotif').hidden = !ver;
-  $('#railUser').textContent = u && u.nombre ? u.nombre + (ver ? ' · administrador · rev. 20-dic-C' : '') : '';
+  $('#railUser').textContent = u && u.nombre ? u.nombre + (ver ? ' · administrador' : '') : '';
   if (!ver) { if (vistaActual !== 'completado') irVista('completado', false); if (!$('#pwBack').hidden) pwCerrar(); }
 }
 setInterval(parcMostrar, 1500);
