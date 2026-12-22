@@ -3029,7 +3029,7 @@ function ntPintar() {
   const box = $('#ntRes'); box.textContent = ''; $('#ntLimpiar').hidden = !(nt.recibos.length || nt.instr.length || nt.rep.length);
   if (!$('#ntLimpiar').hidden && !$('#ntLimpiar').onclick) $('#ntLimpiar').onclick = () => { Object.assign(nt, { recibos: [], instr: [], rep: [], emb: '' }); ntPintar(); };
   const rep = new Map(nt.rep.map(r => [r.interna, r])), toks = x => String(x).toUpperCase().split(/[\/\s]+/).filter(Boolean);
-  nt.recibos.forEach(r => { r.ins = nt.instr.find(i => toks(i.fact).includes(String(r.factProv).toUpperCase())); r.nombre = (rep.get(r.interna) || {}).nombre || (r.ins ? r.ins.prov : ''); if (r.depto == null) r.depto = r.ins ? r.ins.depto : ''; });
+  nt.recibos.forEach(r => { r.ins = nt.instr.find(i => toks(i.fact).includes(String(r.factProv).toUpperCase())); r.nombre = (rep.get(r.interna) || {}).nombre || (r.ins ? r.ins.prov : ''); if (r.depto == null) r.depto = r.ins ? ntMapDepto(r.ins.depto) : ''; });
   const chips = el('div', 'nt-chips'), chip = (t, ok) => chips.append(el('span', 'st ' + (ok ? 'ok' : 'wip'), t));
   chip(nt.instr.length ? 'Instructivo ✓ · ' + nt.instr.length + (nt.instr.length === 1 ? ' línea' : ' líneas') : 'Falta el instructivo (Excel)', nt.instr.length);
   chip(nt.rep.length ? 'Reporte ✓ · embarque ' + nt.emb + ' · ' + nt.rep.length + ' facturas' : 'Falta el reporte de facturas (nombres de proveedor)', nt.rep.length);
@@ -3039,14 +3039,54 @@ function ntPintar() {
   if (totI) { const pct = Math.min(100, recB / totI * 100), c = el('div', 'av'), bar = el('div', 'av-bar'), b = el('i'); b.style.width = pct + '%'; bar.append(b);
     c.append(el('b', '', 'Avance del embarque'), bar, el('small', '', mil(recB) + ' de ' + mil(totI) + ' bultos recibidos — ' + String(pct.toFixed(1)).replace(/\.0$/, '') + '%')); box.append(c); }
   const filas = nt.recibos.map(r => { const ok = r.ins && r.ins.cant === r.bultos;
-    return [r.recibo, r.nombre || '—', r.depto, r.ins ? r.ins.comprador : '—', r.bultos + (r.ins ? ' / ' + r.ins.cant : ''), mil(r.piezas), !r.ins ? 'Sin línea en el instructivo' : ok ? 'Cuadra ✓' : 'Bultos no cuadran', r]; });
+    return [r.recibo, r.nombre || '—', r.depto, r.ins ? r.ins.comprador : '—', r.bultos + (r.ins ? ' / ' + r.ins.cant : ''), mil(r.piezas), ntEstado(r, ok), r]; });
   nt.instr.filter(i => !nt.recibos.some(r => r.ins === i)).forEach(i => filas.push(['—', i.prov, i.depto, i.comprador, '— / ' + i.cant, '—', 'Falta el recibo', null]));
   const w = el('div', 'tabla'), t = el('table', 'tbl sm'), th = el('thead'), r0 = el('tr'), dl = el('datalist'); dl.id = 'ntDeps'; LISTAS.departamentos.forEach(d => dl.append(Object.assign(el('option'), { value: d.trim() })));
   ['Recibo', 'Proveedor', 'Departamento', 'Comprador', 'Bultos', 'Piezas', 'Estado'].forEach(h => r0.append(el('th', '', h))); th.append(r0); t.append(th);
   const tb = el('tbody'); filas.forEach(f => { const tr = el('tr'); f.slice(0, 7).forEach((v, i) => { const td = el('td', i === 6 ? (/✓/.test(v) ? 'ok' : 'warn') : '');
       if (i === 2 && f[7]) { const inp = el('input'); inp.type = 'text'; inp.value = v || ''; inp.setAttribute('list', 'ntDeps'); inp.onchange = () => { f[7].depto = inp.value.trim(); }; td.append(inp); } else td.textContent = v; tr.append(td); }); tb.append(tr); });
-  t.append(tb); w.append(t); box.append(w, dl, el('p', 'hint', 'Siguiente paso: enviar los PDF de estos recibos a bodega, con copia a los compradores de cada departamento.'));
+  t.append(tb); w.append(t); box.append(w, dl); ntAcciones(box);
 }
+const ntPal = x => norm(x).split(/[^A-Z0-9]+/).filter(Boolean);
+function ntMapDepto(txt) {   // el instructivo escribe «Acc de damas»; la lista de departamentos dice «ACCESO. DE DAMAS»
+  const a = ntPal(txt); if (!a.length) return '';
+  const d = LISTAS.departamentos.map(x => x.trim()), ex = d.find(x => norm(x) === norm(txt));
+  return ex || d.find(x => { const b = ntPal(x); return b.length === a.length && a.every((w, i) => b[i].startsWith(w)); }) || '';
+}
+const ntDeptoOk = r => !!r.depto && LISTAS.departamentos.some(x => norm(x) === norm(r.depto));
+const ntEstado = (r, ok) => r.env ? ({ cola: 'Enviando… sale en minutos', ok: 'Notificado ✓', error: 'No se subió · reintenta' })[r.env.estado] : !r.ins ? 'Sin línea en el instructivo' : !ntDeptoOk(r) ? 'Elige el departamento' : ok ? 'Cuadra ✓' : 'Bultos no cuadran';
+function ntAcciones(box) {
+  const pend = nt.recibos.filter(r => r.file && ntDeptoOk(r) && (!r.env || r.env.estado === 'error')), nuevos = nt.recibos.filter(r => !r.env || r.env.estado === 'error');
+  if (!nuevos.length) return;
+  const bar = el('div', 'wiz-nav'), sb = el('select'), b = el('button', 'primary', 'Enviar notificaciones' + (pend.length ? ' (' + pend.length + ')' : '')), l = el('label', 'pw-f');
+  BODEGAS.forEach(x => sb.append(Object.assign(el('option', '', x.t), { value: x.v }))); sb.value = nt.bodega || store.get('bodega', 'CDF'); sb.onchange = () => { nt.bodega = sb.value; };
+  b.type = 'button'; b.disabled = !pend.length; b.onclick = () => ntEnviar(pend); l.append(el('span', '', 'Bodega que recibe'), sb); bar.append(l, b); box.append(bar);
+  if (pend.length < nuevos.length) box.append(el('p', 'hint', 'Los recibos sin departamento válido no se envían: elígelo de la lista en la tabla.'));
+}
+async function ntEnviar(pend) {
+  if (!vigilarSesion()) return;
+  if (!(await preguntar({ titulo: '¿Enviar ' + pend.length + (pend.length === 1 ? ' notificación?' : ' notificaciones?'), texto: 'Cada recibo sale a bodega y a los compradores de su departamento, con el PDF adjunto.', si: 'Enviar', no: 'Cancelar' }))) return;
+  const bod = nt.bodega || store.get('bodega', 'CDF');
+  for (const r of pend) {
+    const reg = { id: 'nt' + r.recibo, ajuste: 'NOTIFICACION', recibo: r.recibo, depto: r.depto.trim(), bodega: bod, envios: [] }, nom = nombreSeguro('RECIBO ' + r.recibo + ' ' + (r.nombre || '')) + '.pdf';
+    const correos = [{ para: 'todos', asunto: '** RECIBO #' + r.recibo + ' | ' + (r.nombre || '') + ' | ' + reg.depto + ' | NOTIFICACIÓN **', adjuntos: [nom],
+      html: htmlCorreo({ titulo: 'RECIBO RECIBIDO', saludo: '¡Atención Equipo de Bodega y Compras!<br><b>[' + esc(reg.depto) + ']</b>', parrafos: ['Se adjunta el recibo <b>#' + esc(r.recibo) + '</b> de <b>' + esc(r.nombre || '') + '</b> (factura ' + esc(r.factProv) + ').'],
+        cuerpo: kvHtml([['Recibo', r.recibo], ['Proveedor', r.nombre || ''], ['Departamento', reg.depto], ['Comprador', r.ins ? r.ins.comprador : ''], ['Bultos', String(r.bultos)], ['Piezas', mil(r.piezas)], ['Factura', r.factProv]]) }) }];
+    r.env = await parcEnviar(reg, 4, [{ file: r.file, nombre: nom }], correos); ntPintar();
+  }
+  const fallo = pend.filter(r => r.env.estado === 'error');
+  if (fallo.length) dialog({ tipo: 'warn', titulo: 'No se pudo subir', texto: fallo.length + ' no llegaron a Dropbox (' + (fallo[0].env.error || 'sin conexión') + '). Toca «Enviar notificaciones» otra vez.' });
+  else dialog({ tipo: 'ok', titulo: 'Listo', texto: 'Los recibos salen a bodega y compras en unos minutos; aquí verás «Notificado ✓».' });
+}
+let _ntRev = false;
+async function ntRevisar() {
+  if (_ntRev || !dbxConectado() || !nt.recibos.some(r => r.env && r.env.estado === 'cola')) return; _ntRev = true;
+  try {
+    let n = 0; for (const r of nt.recibos.filter(x => x.env && x.env.estado === 'cola')) if (await existe(DBX_CONF + '/' + r.env.json + '.ok')) { r.env.estado = 'ok'; n++; try { await dbxApi('files/delete_v2', { path: DBX_CONF + '/' + r.env.json + '.ok' }); } catch (e) {} }
+    if (n) { ntPintar(); if (!nt.recibos.some(r => r.env && r.env.estado === 'cola')) dialog({ tipo: 'ok', titulo: 'Notificaciones entregadas', texto: 'Los correos de los recibos ya fueron enviados a bodega y compras.' }); }
+  } catch (e) {} finally { _ntRev = false; }
+}
+setInterval(ntRevisar, 12000);
 $('#ntIn').onchange = e => { ntAgregar([...e.target.files]); e.target.value = ''; };
 ['dragover', 'dragenter'].forEach(e => $('#ntDrop').addEventListener(e, ev => { ev.preventDefault(); $('#ntDrop').classList.add('over'); }));
 ['dragleave', 'drop'].forEach(e => $('#ntDrop').addEventListener(e, () => $('#ntDrop').classList.remove('over')));
