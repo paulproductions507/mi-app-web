@@ -3196,17 +3196,35 @@ async function ntEnviar(pend) {
   if (!prueba) pend.forEach(r => { r.env = env; });   // la prueba no marca los recibos: luego se envían de verdad
   ntPintar();
   if (env.estado === 'error') dialog({ tipo: 'warn', titulo: 'No se pudo subir', texto: 'No llegó a Dropbox (' + (env.error || 'sin conexión') + '). Toca «Enviar notificaciones» otra vez.' });
-  else dialog({ tipo: 'ok', titulo: 'Listo', texto: prueba ? 'La prueba sale en unos minutos. Cuando esté bien, toca «Salir de prueba» y envía.' : 'Los correos salen en unos minutos; aquí verás «Notificado ✓».' });
+  else { store.set('ntEnvios', ntEnvios().concat([{ json: env.json, ts: Date.now(), emb, n: pend.length, prueba }])); pintarCola(); toast('Enviado: sigue el avance abajo a la derecha'); }
 }
 let _ntRev = false;
+const ntEnvios = () => store.get('ntEnvios', []).filter(x => Date.now() - x.ts < 86400000);
 async function ntRevisar() {
-  if (_ntRev || !dbxConectado() || !nt.recibos.some(r => r.env && r.env.estado === 'cola')) return; _ntRev = true;
+  if (_ntRev || !dbxConectado() || !ntEnvios().length) return; _ntRev = true;
   try {
-    let n = 0; for (const r of nt.recibos.filter(x => x.env && x.env.estado === 'cola')) if (r.env.estado === 'cola' && await existe(DBX_CONF + '/' + r.env.json + '.ok')) { r.env.estado = 'ok'; n++; try { await dbxApi('files/delete_v2', { path: DBX_CONF + '/' + r.env.json + '.ok' }); } catch (e) {} }
-    if (n) { ntPintar(); if (!nt.recibos.some(r => r.env && r.env.estado === 'cola')) dialog({ tipo: 'ok', titulo: 'Notificaciones entregadas', texto: 'Los correos de los recibos ya fueron enviados a bodega y compras.' }); }
-  } catch (e) {} finally { _ntRev = false; }
+    for (const x of ntEnvios()) {
+      const base = DBX_CONF + '/' + x.json, listo = await existe(base + '.ok'), sp = !listo && !x.sp && await existe(base + '.sp.ok');
+      if (!listo && !sp) continue;
+      store.set('ntEnvios', listo ? ntEnvios().filter(y => y.json !== x.json) : ntEnvios().map(y => y.json === x.json ? { ...y, sp: true } : y));
+      if (!listo) continue;
+      nt.recibos.forEach(r => { if (r.env && r.env.json === x.json) r.env.estado = 'ok'; }); ntPintar();
+      for (const p of [base + '.ok', base + '.sp.ok']) { try { await dbxApi('files/delete_v2', { path: p }); } catch (e) {} }
+      dialog({ tipo: 'ok', titulo: x.prueba ? 'Prueba entregada' : 'Notificaciones entregadas', texto: 'Los correos ya salieron (embarque ' + x.emb + ').' });
+    }
+  } catch (e) {} finally { _ntRev = false; pintarCola(); }
 }
-setInterval(ntRevisar, 12000);
+function ntNotas() {   // misma tarjeta con 3 puntos de Recibo completado y parciales
+  const box = $('#cola'); if (!box) return;
+  ntEnvios().forEach(x => {
+    const c = el('div', 'nota'), ic = el('span', 'nota-ico'), tx = el('div', 'nota-tx');
+    ic.innerHTML = '<i></i><i></i><i></i>';
+    tx.append(el('b', '', (x.prueba ? 'PRUEBA · ' : '') + 'Embarque ' + x.emb), el('span', '', (x.sp ? 'En SharePoint ✓ · enviando correo' : 'Enviando a SharePoint') + ' · ' + haceCuanto(x.ts)), el('small', '', x.n + (x.n === 1 ? ' recibo' : ' recibos') + (Date.now() - x.ts > 600000 ? ' · tarda: revisa el flujo' : '')));
+    c.append(ic, tx); box.appendChild(c);
+  });
+}
+const _colaNt = pintarCola; pintarCola = function () { _colaNt(); ntNotas(); };
+setInterval(ntRevisar, 12000); pintarCola();
 $('#ntIn').onchange = e => { ntAgregar([...e.target.files]); e.target.value = ''; };
 ['dragover', 'dragenter'].forEach(e => $('#ntDrop').addEventListener(e, ev => { ev.preventDefault(); $('#ntDrop').classList.add('over'); }));
 ['dragleave', 'drop'].forEach(e => $('#ntDrop').addEventListener(e, () => $('#ntDrop').classList.remove('over')));
