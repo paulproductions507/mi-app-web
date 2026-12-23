@@ -8,6 +8,7 @@
 <meta name="theme-color" content="#0d6f88">
 <script>try{var _t=JSON.parse(localStorage.getItem('rt.theme')||'"claro"');if(_t==='verde'){document.documentElement.setAttribute('data-theme','verde');document.querySelector('meta[name=theme-color]').setAttribute('content','#052f3d');}}catch(e){}</script>
 <style>
+.ri .tag[hidden]{display:none}
 /* ===== Estilo tipo SAP Fiori (Horizon) · claro por defecto, tema Verde opcional ===== */
 :root{
   --font:"72","72full","Helvetica Neue",Helvetica,Arial,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
@@ -605,6 +606,7 @@ input[type=date]:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 .25
   <summary>Listas y ajustes</summary>
   <div class="card">
     <dl class="kv" id="kv"></dl>
+    <label id="cfgNotif" hidden style="display:block;margin-bottom:14px"><input type="checkbox" id="cfgPronto"> Mostrar «Pronto» junto a Notificación (se cambia con tu PIN, en todos los equipos)</label>
     <label class="f"><span>Actualizar listas desde Recibo_Control.xlsx (hojas «datos» y «Hoja2»)</span><input type="file" id="xlsx" accept=".xlsx,.xlsm"></label>
     <p class="msg" id="listMsg" role="status" aria-live="polite"></p>
     <div class="actions" style="margin-top:6px">
@@ -1890,7 +1892,7 @@ $('#pdf').onchange = e => { const f = e.target.files[0]; e.target.value = ''; ca
 const drop = $('#drop');
 ['dragenter', 'dragover'].forEach(ev => addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
 ['dragleave', 'drop'].forEach(ev => addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
-addEventListener('drop', e => { const f = e.dataTransfer && e.dataTransfer.files[0]; if (f) cargar(f); });
+addEventListener('drop', e => { if (e.target.closest && e.target.closest('#ntDrop, #pwBack')) return; const f = e.dataTransfer && e.dataTransfer.files[0]; if (f) cargar(f); });
 
 /* ================= Campos ================= */
 $('#recibo').oninput = e => { state.recibo = e.target.value.replace(/\D/g, ''); e.target.value = state.recibo; refresh(); };
@@ -2222,7 +2224,7 @@ async function cargarNube() {
     if (!r.ok) throw new Error('nube ' + r.status);
     nubeRows = await r.json(); nubeError = false;
     const o = await fetch(SB_URL + '/rest/v1/recibos_ocultos?select=archivo&limit=5000', { headers: sbH() }).catch(() => null);
-    if (o && o.ok) store.set('ocultos', (await o.json()).map(x => x.archivo));
+    if (o && o.ok) { store.set('ocultos', (await o.json()).map(x => x.archivo)); pintarPronto(); }
   } catch (e) { nubeError = true; }
   pintarRecientes();
 }
@@ -2383,11 +2385,7 @@ function pwTabla(cols, filas) {
   const w = el('div', 'tabla'), t = el('table', 'tbl sm'), th = el('thead'), r0 = el('tr');
   cols.forEach(([n, c]) => r0.append(Object.assign(el('th', c || '', n))));
   th.append(r0); t.append(th);
-  const tb = el('tbody'); filas.forEach(f => { const tr = el('tr'), r = f[9]; f.slice(0, 9).forEach((v, i) => { const td = el('td', i === 8 ? (/✓/.test(v) ? 'ok' : 'warn') : '');
-      if (i === 3 && r) { const inp = el('input'); inp.type = 'text'; inp.value = v || ''; inp.setAttribute('list', 'ntDeps'); inp.onchange = () => { r.depto = inp.value.trim(); ntPintar(); }; td.append(inp); }
-      else if (i === 5 && r) { const inp = el('input'); inp.type = 'number'; inp.min = 0; inp.value = v; inp.disabled = !!r.env && r.env.estado !== 'error'; inp.onchange = () => { r.bultos = ntNum(inp.value); ntPintar(); }; td.append(inp, el('small', '', r.ins ? 'de ' + r.ins.cant : '')); }
-      else { td.textContent = v; if (i === 1 && r && r.nombre && !r.codigo) ntCrearProv(td, r.nombre); }
-      tr.append(td); }); tb.append(tr); });
+  const tb = el('tbody'); filas.forEach(f => { const r = el('tr'); f.forEach((v, i) => r.append(el('td', cols[i][1] || '', v))); tb.append(r); });
   t.append(tb); w.append(t); return w;
 }
 function pwAvisos(b, av) { if (!av.length) return; const w = el('div', 'warns'); av.forEach(([e, t]) => w.append(el('div', 'warn' + (e ? ' err' : ''), t))); b.append(w); }
@@ -2962,9 +2960,30 @@ document.querySelector('.ri[data-a="hist"]').onclick = () => { irVista('completa
 document.querySelector('.ri[data-a="aj"]').onclick = () => { irVista('completado'); cerrarDrawer(); const d = $('#settings'); d.open = true; setTimeout(() => d.scrollIntoView({ behavior: 'smooth', block: 'start' }), 30); };
 $('#nuevoBtn').addEventListener('click', () => irVista('completado'), true);
 $('#histBtn').addEventListener('click', () => irVista('completado'), true);
+// «Pronto» se guarda como marca compartida junto a los recibos ocultos; manda la más reciente
+function hayPronto() {
+  const m = (store.get('ocultos', []) || []).map(x => /^AJUSTE:notif-(si|no):(\d+)$/.exec(x)).filter(Boolean).sort((a, b) => b[2] - a[2])[0];
+  return !m || m[1] === 'si';
+}
+function pintarPronto() {
+  const v = hayPronto(); $('#navNotif .tag').hidden = !v; $('#cfgPronto').checked = v;
+  $('#cfgNotif').hidden = (usuario() || {}).nombre !== 'Paul Rovira';
+}
+$('#cfgPronto').onchange = async e => {
+  const marca = 'AJUSTE:notif-' + (e.target.checked ? 'si' : 'no') + ':' + Date.now();
+  try {
+    const pin = await pedirPin('Cambiar la etiqueta «Pronto»', 'Escribe tu PIN de administrador. Cambia en todos los equipos.', false);
+    if (pin) {
+      const v = await pinRpc('recibos_ocultar', { p_admin_pin: pin, p_archivos: [marca] });
+      if (v !== 'ok') dialog({ tipo: 'err', titulo: 'No se guardó', texto: v === 'mal' ? 'PIN incorrecto.' : v === 'bloqueado' ? PIN_BLOQ : 'Primero crea tu PIN.' });
+      else { store.set('ocultos', [...store.get('ocultos', []), marca]); toast('Guardado'); }
+    }
+  } catch (x) { dialog({ tipo: 'err', titulo: 'No se guardó', texto: x.message }); }
+  pintarPronto();
+};
 function parcMostrar() {
   const ver = parcVisible(), u = usuario();
-  $('#navParc').hidden = !ver; $('#navNotif').hidden = !ver;
+  $('#navParc').hidden = !ver; $('#navNotif').hidden = !ver; pintarPronto();
   $('#railUser').textContent = u && u.nombre ? u.nombre + (u && u.nombre === 'Paul Rovira' ? ' · administrador' : '') : '';
   if (!ver) { if (vistaActual !== 'completado') irVista('completado', false); if (!$('#pwBack').hidden) pwCerrar(); }
 }
@@ -3043,7 +3062,7 @@ async function ntLeerInstr(file) {
   if (!window.XLSX) await loadScript(XLSXJS);
   const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' }), rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '' });
   const k = (r, re) => { const key = Object.keys(r).find(x => re.test(norm(x).trim())); return key ? r[key] : ''; };
-  return rows.map(r => ({ prov: String(k(r, /^proveedor/i)).trim(), depto: String(k(r, /^departamento/i)).trim(), fact: String(k(r, /pedido\/fact/i)).trim(), comprador: String(k(r, /^comprador/i)).trim(), monto: ntNum(k(r, /^(monto|valor|total|importe)/i)), cant: ntNum(k(r, /^cant/i)), oc: String(k(r, /^o\/c/i)).trim(), destino: String(k(r, /^destino/i)).trim() }))
+  return rows.map(r => ({ prov: String(k(r, /^proveedor/i)).trim(), depto: String(k(r, /^departamento/i)).trim(), fact: String(k(r, /pedido\/fact/i)).trim(), comprador: String(k(r, /^comprador/i)).trim(), monto: ntNum(k(r, /^(?!.*(bulto|cant|pieza)).*(monto|importe|valor|total|fob)/i)), cant: ntNum(k(r, /^cant/i)), oc: String(k(r, /^o\/c/i)).trim(), destino: String(k(r, /^destino/i)).trim() }))
     .filter(r => r.prov && r.fact && r.cant && !/^totales/i.test(r.prov));
 }
 const ntClave = x => norm(x).replace(/[^A-Z0-9]/g, '');
@@ -3081,12 +3100,14 @@ function ntPintar() {
   if (!$('#ntLimpiar').hidden && !$('#ntLimpiar').onclick) $('#ntLimpiar').onclick = () => { Object.assign(nt, { recibos: [], instr: [], rep: [], docs: [], emb: '' }); ntPintar(); };
   const rep = new Map(nt.rep.map(r => [r.interna, r])), toks = x => String(x).toUpperCase().split(/[\/\s]+/).filter(Boolean);
   nt.recibos.forEach(r => { r.ins = nt.instr.find(i => toks(i.fact).includes(String(r.factProv).toUpperCase())); const x = rep.get(r.interna) || nt.rep.find(y => ntClave(y.prov) === ntClave(r.factProv)) || {}, xl = r.ins ? r.ins.monto : 0;
-    r.nombre = x.nombre || ''; r.codigo = ntCodigo(r.nombre); r.montoRep = x.monto || 0; r.monto = xl && r.montoRep < xl ? xl : r.montoRep || xl;
+    r.nombre = x.nombre || ''; r.codigo = ntCodigo(r.nombre); r.montoRep = x.monto || 0; r.monto = r.montoMan != null ? r.montoMan : xl && r.montoRep < xl ? xl : r.montoRep || xl;
     r.facturas = nt.docs.filter(d => d.clave.includes(ntClave(r.factProv))).map(d => d.file); if (r.depto == null) r.depto = r.ins ? ntMapDepto(r.ins.depto) : ''; });
   const chips = el('div', 'nt-chips'), chip = (t, ok) => chips.append(el('span', 'st ' + (ok ? 'ok' : 'wip'), t));
   chip(nt.instr.length ? 'Instructivo ✓ · ' + nt.instr.length + (nt.instr.length === 1 ? ' línea' : ' líneas') : 'Falta el instructivo (Excel)', nt.instr.length);
   chip(nt.rep.length ? 'Reporte ✓ · embarque ' + nt.emb + ' · ' + nt.rep.length + ' facturas' : 'Falta el reporte de facturas (nombres de proveedor)', nt.rep.length);
-  chip(nt.recibos.length + (nt.recibos.length === 1 ? ' recibo' : ' recibos'), nt.recibos.length); box.append(chips);
+  chip(nt.recibos.length + (nt.recibos.length === 1 ? ' recibo' : ' recibos'), nt.recibos.length);
+  const adjF = [...new Set(nt.recibos.flatMap(r => r.facturas.map(f => f.name)))];
+  chip(adjF.length ? 'Factura ✓ · ' + (adjF.length === 1 ? adjF[0] : adjF.length + ' archivos') : 'Falta la factura (PDF)', adjF.length); box.append(chips);
   const sueltos = nt.docs.filter(d => !nt.recibos.some(r => r.facturas.includes(d.file)));
   if (sueltos.length) box.append(el('p', 'hint', 'Sin recibo que coincida (no se enviarán): ' + sueltos.map(d => d.file.name).join(', ')));
   if (!nt.recibos.length && !nt.instr.length) return;
@@ -3098,8 +3119,12 @@ function ntPintar() {
   nt.instr.filter(i => !nt.recibos.some(r => r.ins === i)).forEach(i => filas.push(['—', i.prov, i.fact, i.depto, i.comprador, '— / ' + i.cant, '—', ntMonto(i.monto), 'Falta el recibo', null]));
   const w = el('div', 'tabla'), t = el('table', 'tbl sm'), th = el('thead'), r0 = el('tr'), dl = el('datalist'); dl.id = 'ntDeps'; LISTAS.departamentos.forEach(d => dl.append(Object.assign(el('option'), { value: d.trim() })));
   ['Recibo', 'Proveedor', 'Factura', 'Departamento', 'Comprador', 'Bultos', 'Piezas', 'Monto', 'Estado'].forEach(h => r0.append(el('th', '', h))); th.append(r0); t.append(th);
-  const tb = el('tbody'); filas.forEach(f => { const tr = el('tr'); f.slice(0, 7).forEach((v, i) => { const td = el('td', i === 6 ? (/✓/.test(v) ? 'ok' : 'warn') : '');
-      if (i === 2 && f[7]) { const inp = el('input'); inp.type = 'text'; inp.value = v || ''; inp.setAttribute('list', 'ntDeps'); inp.onchange = () => { f[7].depto = inp.value.trim(); }; td.append(inp); } else td.textContent = v; tr.append(td); }); tb.append(tr); });
+  const tb = el('tbody'); filas.forEach(f => { const tr = el('tr'), r = f[9]; f.slice(0, 9).forEach((v, i) => { const td = el('td', i === 8 ? (/✓/.test(v) ? 'ok' : 'warn') : '');
+      if (i === 3 && r) { const inp = el('input'); inp.type = 'text'; inp.value = v || ''; inp.setAttribute('list', 'ntDeps'); inp.onchange = () => { r.depto = inp.value.trim(); ntPintar(); }; td.append(inp); }
+      else if (i === 5 && r) { const inp = el('input'); inp.type = 'number'; inp.min = 0; inp.value = v; inp.disabled = !!r.env && r.env.estado !== 'error'; inp.onchange = () => { r.bultos = ntNum(inp.value); ntPintar(); }; td.append(inp, el('small', '', r.ins ? 'de ' + r.ins.cant : '')); }
+      else if (i === 7 && r) { const inp = el('input'); inp.type = 'text'; inp.inputMode = 'decimal'; inp.value = r.monto ? ntMonto(r.monto) : ''; inp.disabled = !!r.env && r.env.estado !== 'error'; inp.onchange = () => { r.montoMan = inp.value.trim() ? ntNum(inp.value) : null; ntPintar(); }; td.append(inp); }
+      else { td.textContent = v; if (i === 1 && r && r.nombre && !r.codigo) ntCrearProv(td, r.nombre); }
+      tr.append(td); }); tb.append(tr); });
   t.append(tb); w.append(t); box.append(w, dl); ntAcciones(box);
 }
 const ntMonto = v => v ? v.toLocaleString('en-US', { minimumFractionDigits: 2 }) : '—';
