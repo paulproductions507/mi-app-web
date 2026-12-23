@@ -741,7 +741,12 @@ input[type=date]:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 .25
 const $ = (s, r = document) => r.querySelector(s);
 const store = {
   get(k, d) { try { const v = localStorage.getItem('rt.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
-  set(k, v) { try { localStorage.setItem('rt.' + k, JSON.stringify(v)); } catch (e) {} },
+  set(k, v) {
+    const t = JSON.stringify(v);
+    try { localStorage.setItem('rt.' + k, t); return; } catch (e) {}
+    try { localStorage.removeItem('rt.tipoProv'); localStorage.setItem('rt.' + k, t); }   // tipoProv es caché: se puede borrar
+    catch (e) { try { toast('Este equipo no está guardando datos: almacenamiento lleno o bloqueado'); } catch (_) {} }
+  },
   del(k) { try { localStorage.removeItem('rt.' + k); } catch (e) {} }
 };
 const norm = s => String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '')
@@ -2052,10 +2057,15 @@ async function detectarTipo(nombre) {
 
 /* ---- Quién emite: sesión de Microsoft (cuando IT registre la app) o nombre escrito una vez ---- */
 const AAD = { clientId: '', tenant: '' };   // ← datos del registro de la app en Microsoft Entra ID (ver instrucciones)
-function usuario() { return store.get('usuario', null); }
+let usuarioMem = null, sesionMem = null;   // respaldo si el navegador no puede guardar
+function usuario() {
+  if (usuarioMem) return usuarioMem;
+  try { const u = JSON.parse(sessionStorage.getItem('rt.usuario')); if (u) return u; } catch (e) {}
+  return store.get('usuario', null);
+}
 function nombreSeguro(n) { return String(n || '').replace(/[~_\\\/:*?"<>|#%\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60); }
 function usuarioDe(nombre) { const m = / ~ POR (.+?)(?: ~ |\.(?:pdf|xlsx)$)/.exec(String(nombre || '')); return m ? m[1] : ''; }
-function fijarUsuario(u) { store.set('usuario', u); pintarUsuario(); refresh(); }
+function fijarUsuario(u) { usuarioMem = u; try { sessionStorage.setItem('rt.usuario', JSON.stringify(u)); } catch (e) {} store.set('usuario', u); pintarUsuario(); refresh(); }
 const USUARIOS = ['Madelyn Othon Rodríguez', 'Ezequiel Vega', 'Paul Rovira', 'Michel Echeverría', 'Luis Carlos Bermúdez'];   // ← lista de personas que emiten (agrega aquí los demás nombres)
 function pintarUsuario() {
   const u = usuario();
@@ -2065,9 +2075,9 @@ function pintarUsuario() {
 }
 /* ---- Sesión: PIN al entrar; se cierra tras 1 hora sin actividad o al cerrar la ventana ---- */
 const INACTIVIDAD = 3600000;
-const leerSesion = () => { try { return JSON.parse(sessionStorage.getItem('recibosSesion')); } catch (e) { return null; } };
-function marcarSesion(nombre) { try { sessionStorage.setItem('recibosSesion', JSON.stringify({ nombre, visto: Date.now() })); } catch (e) {} }
-function cerrarSesion() { try { sessionStorage.removeItem('recibosSesion'); } catch (e) {} }
+const leerSesion = () => { if (sesionMem) return sesionMem; try { return JSON.parse(sessionStorage.getItem('recibosSesion')); } catch (e) { return null; } };
+function marcarSesion(nombre) { sesionMem = { nombre, visto: Date.now() }; try { sessionStorage.setItem('recibosSesion', JSON.stringify(sesionMem)); } catch (e) {} }
+function cerrarSesion() { sesionMem = null; try { sessionStorage.removeItem('recibosSesion'); } catch (e) {} }
 function sesionValida() { const s = leerSesion(), u = usuario(); return !!(s && u && s.nombre === u.nombre && Date.now() - s.visto < INACTIVIDAD); }
 function vigilarSesion() {
   if (sesionValida()) return true;
@@ -2896,7 +2906,7 @@ function parcPintar() {
     li.classList.add('cmp'); if (parcAbiertos.has(p.id)) li.classList.add('open'); li.append(line, body); box.append(li);
   });
 }
-var PARC_PUBLICO = false;   // ← cuando se publique para todos, cambia false por true
+var PARC_PUBLICO = true;   // ← cuando se publique para todos, cambia false por true
 function parcVisible() { const u = usuario(); return PARC_PUBLICO === true || !!(u && u.nombre === 'Paul Rovira' && sesionValida()); }
 function setParc(abierto) { if (abierto) irVista('parciales', false); }
 $('#parcQ').oninput = parcPintar;
@@ -2951,7 +2961,7 @@ $('#histBtn').addEventListener('click', () => irVista('completado'), true);
 function parcMostrar() {
   const ver = parcVisible(), u = usuario();
   $('#navParc').hidden = !ver; $('#navNotif').hidden = !ver;
-  $('#railUser').textContent = u && u.nombre ? u.nombre + (ver ? ' · administrador' : '') : '';
+  $('#railUser').textContent = u && u.nombre ? u.nombre + (u && u.nombre === 'Paul Rovira' ? ' · administrador' : '') : '';
   if (!ver) { if (vistaActual !== 'completado') irVista('completado', false); if (!$('#pwBack').hidden) pwCerrar(); }
 }
 setInterval(parcMostrar, 1500);
