@@ -3142,6 +3142,11 @@ function ntAcciones(box) {
   const bar = el('div', 'wiz-nav'), sb = el('select'), b = el('button', 'primary', (ntEsPrueba() ? 'Enviar PRUEBA' : 'Enviar notificaciones') + (pend.length ? ' (' + pend.length + ')' : '')), l = el('label', 'pw-f');
   BODEGAS.forEach(x => sb.append(Object.assign(el('option', '', x.t), { value: x.v }))); sb.value = nt.bodega || store.get('bodega', 'CDF'); sb.onchange = () => { nt.bodega = sb.value; };
   b.type = 'button'; b.disabled = !pend.length; b.onclick = () => ntEnviar(pend); l.append(el('span', '', 'Bodega que recibe'), sb); bar.append(l, b); box.append(bar);
+  new Map(nuevos.filter(r => r.ins && r.ins.comprador).map(r => [norm(r.ins.comprador).trim(), r.ins.comprador.trim()])).forEach((c, k) => {
+    const lb = el('label', 'pw-f'), i = el('input'); i.type = 'text'; i.value = ntNombre(c);
+    i.onchange = () => { const m = store.get('ntNombres', {}); if (i.value.trim()) m[k] = i.value.trim(); else delete m[k]; store.set('ntNombres', m); i.value = ntNombre(c); };
+    lb.append(el('span', '', 'Nombre en el saludo de ' + c), i); box.append(lb);
+  });
   if (pend.length < nuevos.length) box.append(el('p', 'hint', 'No se envían los recibos sin proveedor (sube el reporte) o sin departamento válido.'));
 }
 const NT_MAX = 20 * 1048576;   // tope de adjuntos por correo; si se pasa, sale en partes
@@ -3150,13 +3155,14 @@ function ntPartes(lista) {
   lista.forEach(r => { const p = r.adj.reduce((t, a) => t + a.file.size, 0); if (partes[partes.length - 1].length && peso + p > NT_MAX) { partes.push([]); peso = 0; } partes[partes.length - 1].push(r); peso += p; });
   return partes;
 }
+const ntNombre = c => store.get('ntNombres', {})[norm(c).trim()] || c.trim();   // nombre que sale en el saludo
 function ntCorreos(lista, para, quien) {
   const partes = ntPartes(lista);
   return partes.map((g, n) => {
     const deptos = [...new Set(g.map(r => r.depto.trim()))], parte = partes.length > 1 ? ' | PARTE ' + (n + 1) + ' DE ' + partes.length : '';
     return { para, deptos, adjuntos: [...new Set(g.flatMap(r => r.adj.map(a => a.nombre)))],
       asunto: '** ' + (nt.emb ? 'EMBARQUE #' + nt.emb : 'RECIBOS') + ' | ' + (quien || 'BODEGA') + (quien ? ' | ' + deptos.join(', ') : '') + ' | NOTIFICACIÓN' + parte + ' **',
-      html: htmlCorreo({ titulo: 'RECIBOS RECIBIDOS', saludo: quien ? '¡Hola, ' + esc(quien) + '!' : '¡Atención Equipo de Bodega!', parrafos: ['Se adjuntan los recibos y facturas detallados a continuación.'],
+      html: htmlCorreo({ titulo: 'RECIBOS RECIBIDOS', saludo: quien ? 'Estimado comprador, <a href="mailto:{{CORREO}}" style="color:#0f6cbd;text-decoration:none;font-weight:600;">@' + esc(ntNombre(quien)) + '</a>' : '¡Atención Equipo de Bodega!', parrafos: ['Se adjuntan los recibos y facturas detallados a continuación.'],
         cuerpo: tablaHtml([['Departamento'], ['Recibo'], ['Proveedor'], ['Factura'], ['Comprador'], ['Bultos', 1], ['Piezas', 1]],
           g.map(r => [r.depto.trim(), r.recibo, (r.codigo ? r.codigo + ' · ' : '') + r.nombre, r.factProv + (r.facturas.length ? '' : ' (sin PDF)'), r.ins.comprador, String(r.bultos), mil(r.piezas)])) }) };
   });
