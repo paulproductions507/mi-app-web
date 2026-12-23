@@ -473,6 +473,12 @@ input[type=date]:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 .25
 .nt-nombre{display:grid;gap:5px}
 .nt-cont input,.nt-cont select,#ntRes td input[type=date]{min-width:9.5rem}
 .nt-cont select{margin-top:6px}
+.nt-h{border:1px solid var(--line);border-radius:.8rem;padding:10px 14px;margin:0 0 10px}
+.nt-h summary{cursor:pointer;display:grid;gap:4px}
+.nt-h summary span,.nt-h summary small{color:var(--muted);font-size:.84rem}
+.nt-dlg{border:1px solid var(--line);border-radius:1rem;background:var(--modal);color:inherit;width:min(420px,92vw);padding:20px}
+.nt-dlg>*{display:block;margin:0 0 12px}.nt-dlg>label.nt-nombre{display:grid}.nt-dlg button{width:100%}
+.nt-dlg::backdrop{background:rgba(0,0,0,.45)}
 </style>
 </head>
 <body>
@@ -685,6 +691,7 @@ input[type=date]:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 .25
 <label class="drop" id="ntDrop"><input type="file" id="ntIn" multiple accept=".pdf,.xlsx,.xls,.csv,application/pdf"><span class="drop-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 15v3a2 2 0 002 2h12a2 2 0 002-2v-3"/></svg></span><strong>Toca aquí o arrastra los archivos del embarque</strong><span>Puedes subirlos todos juntos o por partes</span></label>
   <label class="pw-f"><span>Lista de empaque (opcional, PDF o Excel)</span><input type="file" id="ntEmp" accept=".pdf,.xlsx,.xls,.csv" multiple></label>
 <p class="msg" id="ntMsg"></p><div id="ntRes"></div>
+<section id="ntHist"></section>
 </main>
 </div>
 </div>
@@ -3207,6 +3214,10 @@ function ntAcciones(box) {
   const bar = el('div', 'wiz-nav nt-nav'), sb = el('select'), b = el('button', 'primary', (ntEsPrueba() ? 'Enviar PRUEBA' : 'Enviar notificaciones') + (pend.length ? ' (' + pend.length + ')' : '')), l = el('label', 'pw-f');
   BODEGAS.forEach(x => sb.append(Object.assign(el('option', '', x.t), { value: x.v }))); sb.value = nt.bodega || store.get('bodega', 'CDF'); sb.onchange = () => { nt.bodega = sb.value; store.set('bodega', sb.value); };
   b.type = 'button'; b.disabled = !pend.length; b.onclick = () => ntEnviar(pend); l.append(el('span', '', 'Bodega que recibe'), sb); bar.append(l, b); box.append(bar);
+  const le = el('label', 'nt-nombre nt-comp'), ie = el('input'); ie.type = 'text'; ie.inputMode = 'numeric'; ie.value = nt.emb || ''; ie.oninput = () => { nt.emb = ie.value.trim(); }; le.append(el('span', '', 'Número de embarque'), ie); box.append(le);
+  const lt = el('label', 'nt-nombre nt-comp'), st = el('select'), ot = el('input'); ot.type = 'text'; ot.placeholder = 'Nombre del tramitador'; ot.value = nt.tramOtro || '';
+  ['', 'Sababa Import', 'CIF Express', 'Transporte Gómez', 'Otros'].forEach(v => st.append(Object.assign(el('option', '', v || 'Elige el tramitador'), { value: v }))); st.value = nt.tram || ''; ot.hidden = st.value !== 'Otros';
+  st.onchange = () => { nt.tram = st.value; ot.hidden = st.value !== 'Otros'; }; ot.oninput = () => { nt.tramOtro = ot.value.trim(); }; lt.append(el('span', '', 'Tramitador'), st, ot); box.append(lt);
   new Map(nuevos.filter(r => r.ins && r.ins.comprador).map(r => [norm(r.ins.comprador).trim(), r.ins.comprador.trim()])).forEach((c, k) => {
     const lb = el('label', 'nt-nombre'), i = el('input'); i.type = 'text'; i.value = ntNombre(c);
     i.onchange = () => { if (i.value.trim()) ntNom[k] = i.value.trim(); else ntNom[k] = ''; store.set('ntNombres', ntNom); idb('readwrite', st => st.put(ntNom, 'ntNombres')).then(() => toast('Comprador guardado ✓')).catch(() => toast('No se pudo guardar el nombre')); document.querySelectorAll('#ntRes td[data-comp]').forEach(td => { td.textContent = ntNombre(td.dataset.comp); }); i.value = ntNombre(c); };
@@ -3234,7 +3245,7 @@ function ntCorreos(lista, para, quien) {
     const saludo = !quien ? '¡Atención Equipo de Bodega!' : d.comp ? 'Estimado comprador, <a href="mailto:{{CORREO}}" style="color:#0f6cbd;text-decoration:none;font-weight:600;">@' + esc(ntNombre(quien)) + '</a>' : 'Estimados asistentes de ' + esc(ntNombre(quien)) + ':';
     return { para, deptos, comp: d.comp, asis: d.asis, adjuntos: [...new Set(g.flatMap(r => r.adj.map(a => a.nombre)))],
       asunto: '** ' + (nt.emb ? 'EMBARQUE #' + nt.emb : 'RECIBOS') + ' | ' + tit + ' ' + fechas + ' | BODEGA ' + bod + (quien ? ' | ' + ntNombre(quien) + ' | ' + deptos.join(', ') : '') + parte + ' **',
-      html: htmlCorreo({ titulo: tit, saludo, parrafos: [...(imp ? ['<b>Mercancía de importación</b>' + [$('#ntVia').value && 'Vía: ' + { Sea: 'marítima (Sea)', Air: 'aérea (Air)', Land: 'terrestre (Land)' }[$('#ntVia').value], g.some(r => r.ins.origen) && 'Origen: ' + esc([...new Set(g.map(r => r.ins.origen).filter(Boolean))].join(', '))].filter(Boolean).map(t => '<br>' + t).join('')] : ['<b>Mercancía de zona libre</b>']), 'La carga ' + (repro ? 'fue reprogramada y ahora llega' : 'programada llega') + ' el <b>' + fechas + '</b> a la bodega <b>' + esc(bod) + '</b>.', 'Se adjuntan los recibos y facturas de esta carga.' + (g.some(r => r.cont || r.tam) ? ' Contenedor / furgón: ' + esc([...new Set(g.filter(r => r.cont || r.tam).map(r => [r.cont, r.tam].filter(Boolean).join(' · ')))].join(', ')) + '.' : '')],
+      html: htmlCorreo({ titulo: tit, saludo, parrafos: [...(nt.emb ? ['Embarque N.º <b>' + esc(nt.emb) + '</b>'] : []), 'Tramitador: <b>' + esc(ntTram()) + '</b>', ...(imp ? ['<b>Mercancía de importación</b>' + [$('#ntVia').value && 'Vía: ' + { Sea: 'marítima (Sea)', Air: 'aérea (Air)', Land: 'terrestre (Land)' }[$('#ntVia').value], g.some(r => r.ins.origen) && 'Origen: ' + esc([...new Set(g.map(r => r.ins.origen).filter(Boolean))].join(', '))].filter(Boolean).map(t => '<br>' + t).join('')] : ['<b>Mercancía de zona libre</b>']), 'La carga ' + (repro ? 'fue reprogramada y ahora llega' : 'programada llega') + ' el <b>' + fechas + '</b> a la bodega <b>' + esc(bod) + '</b>.', 'Se adjuntan los recibos y facturas de esta carga.' + (g.some(r => r.cont || r.tam) ? ' Contenedor / furgón: ' + esc([...new Set(g.filter(r => r.cont || r.tam).map(r => [r.cont, r.tam].filter(Boolean).join(' · ')))].join(', ')) + '.' : '')],
         cuerpo: tablaHtml([['Fecha programada'], ['Bodega'], ['Departamento'], ['Recibo'], ['Proveedor'], ['Factura'], ...(g.some(r => r.cont || r.tam) ? [['Contenedor / furgón'], ['Tipo']] : []), ['Comprador'], ['Bultos', 1], ['Piezas', 1]],
           g.map(r => [ntFechaLarga(r.fecha), bod, r.depto.trim(), r.recibo, (r.codigo ? r.codigo + ' · ' : '') + r.nombre, r.factProv + (r.facturas.length ? '' : ' (sin PDF)'), ...(g.some(x => x.cont || x.tam) ? [r.cont || '—', r.tam || '—'] : []), ntNombre(r.ins.comprador), String(r.bultos), mil(r.piezas)]))
           + '<p style="margin:16px 0 0 0;font-size:15px;line-height:1.7;">' + [['Departamentos', new Set(g.map(r => r.depto.trim())).size], ['Facturas', new Set(g.map(r => r.factProv)).size], ['Bultos', mil(g.reduce((t, r) => t + r.bultos, 0))], ['Piezas', mil(g.reduce((t, r) => t + r.piezas, 0))]].map(([t, n]) => 'Total de ' + t.toLowerCase() + ': <b>' + n + '</b>').join('<br>') + '</p>' }) };
@@ -3248,15 +3259,17 @@ function ntModoPrueba(v) {
     const x = el('button', 'small', 'Salir de prueba'); x.type = 'button'; x.onclick = () => ntModoPrueba(false);
     av = el('div', 'warn', 'MODO PRUEBA activo: los correos solo van a la fila PRUEBA. '); av.id = 'ntPruebaAv'; av.append(x); $('#ntDrop').before(av);
   }
-  ntPintar();
+  ntPintar(); ntHPintar();
 }
 $('#tNotif').style.userSelect = 'none';
 $('#tNotif').addEventListener('click', () => {   // 5 toques seguidos (en 3 segundos) activan o quitan el modo prueba
   const t = Date.now(); _ntToques = _ntToques.filter(x => t - x < 3000).concat(t);
   if (_ntToques.length >= 5) { _ntToques = []; ntModoPrueba(!_ntPrueba); toast(_ntPrueba ? 'Modo prueba activado' : 'Modo producción'); }
 });
+const ntTram = () => nt.tram === 'Otros' ? nt.tramOtro || '' : nt.tram || '';
 async function ntEnviar(pend) {
   if (!vigilarSesion()) return;
+  if (!ntTram()) return dialog({ tipo: 'warn', titulo: 'Falta el tramitador', texto: 'Elige el tramitador (en «Otros», escribe el nombre) y vuelve a enviar.' });
   const sinComp = pend.filter(r => !(r.ins && r.ins.comprador));
   if (sinComp.length) return dialog({ tipo: 'warn', titulo: 'Falta el comprador', texto: 'Recibos sin comprador en el Excel: ' + sinComp.map(r => r.recibo).join(', ') + '. Corrige el instructivo y súbelo otra vez.' });
   const usados = new Map();
@@ -3273,6 +3286,7 @@ async function ntEnviar(pend) {
   const reg = { id: 'nt' + emb + '-' + Date.now().toString(36), ajuste: 'NOTIFICACION', recibo: prueba ? 'PRUEBA ' + emb : emb, depto: prueba ? 'PRUEBA' : depto, bodega: nt.bodega || store.get('bodega', 'CDF'), envios: [] };
   const env = await parcEnviar(reg, 4, [...usados].map(([file, nombre]) => ({ file, nombre })), correos);
   if (!prueba) pend.forEach(r => { r.env = env; });   // la prueba no marca los recibos: luego se envían de verdad
+  if (env.estado !== 'error') ntHGuardar(reg, pend, prueba);
   ntPintar();
   if (env.estado === 'error') dialog({ tipo: 'warn', titulo: 'No se pudo subir', texto: 'No llegó a Dropbox (' + (env.error || 'sin conexión') + '). Toca «Enviar notificaciones» otra vez.' });
   else { store.set('ntEnvios', ntEnvios().concat([{ json: env.json, ts: Date.now(), emb, n: pend.length, prueba }])); pintarCola(); dialog({ tipo: 'ok', titulo: 'Aviso enviado', texto: 'Esperando que llegue a SharePoint.', auto: 3000 }); }
@@ -3304,6 +3318,100 @@ function ntNotas() {   // misma tarjeta con 3 puntos de Recibo completado y parc
 }
 const _colaNt = pintarCola; pintarCola = function () { _colaNt(); ntNotas(); };
 setInterval(ntRevisar, 12000); pintarCola();
+/* ---- Historial de notificaciones (en la nube) ---- */
+const HNUBE = SB_URL + '/rest/v1/recibos_notificaciones';
+let ntHTodo = true, ntHError = '', ntHBusy = false, ntHPend = false; const ntHAbiertos = new Set();
+const ntHLista = () => store.get('ntHist', []);
+function ntHPut(x) { x.actualizado = new Date().toISOString(); x._sucio = true; const l = ntHLista(), i = l.findIndex(y => y.id === x.id); if (i >= 0) l[i] = x; else l.unshift(x); store.set('ntHist', l); }
+function ntHGuardar(reg, lista, prueba) {
+  const lineas = lista.map(r => ({ recibo: r.recibo, proveedor: (r.codigo ? r.codigo + ' · ' : '') + r.nombre, depto: r.depto.trim(), factura: r.factProv, comprador: ntNombre(r.ins.comprador), bultos: r.bultos, piezas: r.piezas, monto: r.monto || 0, fecha: r.fecha, cont: r.cont || '', tam: r.tam || '' }));
+  const nuevos = new Set(lineas.map(l => l.recibo));   // reprogramado: sale del envío anterior para no contarlo dos veces
+  ntHLista().filter(x => !!x.prueba === prueba && x.lineas.some(l => nuevos.has(l.recibo))).forEach(x => { x.lineas = x.lineas.filter(l => !nuevos.has(l.recibo)); ntHPut(x); });
+  ntHPut({ id: reg.id, ts: Date.now(), prueba, emb: nt.emb || lineas[0].recibo, tipo: $('#ntTipo').value === 'imp' ? 'Importación' : 'Zona libre', via: $('#ntTipo').value === 'imp' ? $('#ntVia').value : '', bodega: reg.bodega, tramitador: ntTram(), usuario: (usuario() || {}).nombre || '', lineas });
+  ntHPintar(); ntHSync();
+}
+async function ntHSync() {
+  if (ntHBusy || !navigator.onLine) return; ntHBusy = true;
+  try {
+    const get = async () => { const r = await fetch(HNUBE + '?select=datos&order=actualizado.desc&limit=2000' + (ntHTodo ? '' : '&actualizado=gt.' + new Date(Date.now() - 900000).toISOString()), { headers: sbH() }); if (!r.ok) throw r.status; return (await r.json()).map(x => x.datos); };
+    const remoto = new Map(ntHTodo ? [] : ntHLista().filter(x => !x._sucio).map(x => [x.id, x])); (await get()).forEach(x => remoto.set(x.id, x));
+    for (const x of ntHLista().filter(y => y._sucio)) {
+      const d = { ...x, actualizado: new Date().toISOString() }; delete d._sucio;
+      const r = await fetch(HNUBE + '?on_conflict=id', { method: 'POST', headers: sbH({ Prefer: 'resolution=merge-duplicates,return=minimal' }), body: JSON.stringify([{ id: d.id, datos: d, actualizado: d.actualizado }]) });
+      if (!r.ok) throw r.status; remoto.set(d.id, d);
+    }
+    const sucios = ntHLista().filter(y => y._sucio && !remoto.has(y.id));   // lo guardado mientras se sincronizaba
+    store.set('ntHist', sucios.concat([...remoto.values()]).sort((a, b) => b.ts - a.ts)); ntHError = ''; ntHTodo = false;
+  } catch (e) { ntHError = e === 404 ? 'Falta correr notificaciones.sql en Supabase: por ahora el historial solo se ve en este equipo.' : 'Sin conexión con la nube: se muestra lo de este equipo.'; }
+  finally { ntHBusy = false; ntHPintar(); }
+}
+function ntHDatos(todos) {
+  const hechos = new Set(listaHist().map(x => String(x.recibo)));   // lo que ya salió en «Recibo completado»
+  return ntHLista().filter(x => x.lineas.length && !!x.prueba === ntEsPrueba()).map(x => {
+    const ls = x.lineas.map(l => {   // tipo de trabajo: parcial si tiene solicitudes en «Recibos parciales»; completo si salió en «Recibo completado»
+      const ps = parcs().filter(p => String(p.recibo) === String(l.recibo)), total = Math.max(0, ...ps.map(p => p.piezasTotal || 0)) || l.piezas;
+      const av = ps.length && total ? Math.min(1, ps.reduce((t, p) => t + (+efectivo(p) || 0), 0) / total) : hechos.has(String(l.recibo)) ? 1 : 0;
+      const avance = l.hecho === true ? 1 : l.hecho === false ? 0 : av, ok = avance >= 1;
+      const trabajo = ps.length ? ok ? 'Parcial completado' : 'Recibo parcial · ' + Math.floor(av * 100) + '%' : hechos.has(String(l.recibo)) ? 'Recibo completo' : l.hecho ? 'Marcado a mano' : 'Pendiente';
+      return { ...l, ok, avance, trabajo, parcial: !!ps.length };
+    });
+    const suma = (a, k) => a.reduce((t, l) => t + (l[k] || 0), 0), oks = ls.filter(l => l.ok), piezas = suma(ls, 'piezas');
+    return { ...x, ls, piezas, bultos: suma(ls, 'bultos'), monto: suma(ls, 'monto'), deptos: new Set(ls.map(l => l.depto)).size, facturas: new Set(ls.map(l => l.factura)).size, oks: oks.length, pr: oks.length / ls.length * 100, pp: piezas ? ls.reduce((t, l) => t + l.piezas * l.avance, 0) / piezas * 100 : 0, completos: oks.length, parciales: ls.filter(l => l.parcial && !l.ok).length, sin: ls.filter(l => !l.parcial && !l.ok).length };
+  }).filter(x => todos || !ntHPend || x.oks < x.ls.length);
+}
+function ntHPintar() {
+  const box = $('#ntHist'); if (!box) return; box.textContent = '';
+  const datos = ntHDatos(), barra = el('div', 'wiz-nav nt-nav'), f = el('select'), ex = el('button', 'small', 'Descargar Excel');
+  [['', 'Todos'], ['1', 'Solo pendientes']].forEach(([v, t]) => f.append(Object.assign(el('option', '', t), { value: v }))); f.value = ntHPend ? '1' : ''; f.onchange = () => { ntHPend = !!f.value; ntHPintar(); };
+  ex.type = 'button'; ex.disabled = !datos.length; ex.onclick = ntHExcel; barra.append(f, ex);
+  box.append(el('h2', '', 'Historial de notificaciones'), barra); if (ntHError) box.append(el('p', 'warn', ntHError));
+  if (!datos.length) box.append(el('p', 'hint', 'Todavía no hay envíos guardados.'));
+  datos.forEach(x => {
+    const d = el('details', 'nt-h'), s = el('summary'); d.open = ntHAbiertos.has(x.id); d.ontoggle = () => { ntHAbiertos[d.open ? 'add' : 'delete'](x.id); };
+    s.append(el('b', '', ntFechaTxt(x.lineas[0].fecha) + ' · Embarque ' + x.emb + ' · ' + x.tipo + (x.via ? ' ' + x.via : '') + ' · ' + ntBod(x.bodega) + (x.tramitador ? ' · ' + x.tramitador : '')),
+      el('span', '', x.deptos + ' deptos · ' + x.facturas + ' facturas · ' + mil(x.bultos) + ' bultos · ' + mil(x.piezas) + ' piezas · $' + ntMonto(x.monto)), el('span', '', 'Completos: ' + x.completos + ' · Parciales: ' + x.parciales + ' · Pendientes: ' + x.sin));
+    [['Recibos ' + x.oks + ' de ' + x.ls.length, x.pr], ['Piezas', x.pp]].forEach(([t, p]) => { const b = el('div', 'av-bar'), i = el('i'); i.style.width = p + '%'; b.append(i); s.append(el('small', '', t + ' · ' + Math.floor(p) + '%'), b); });
+    const w = el('div', 'tabla'), t = el('table', 'tbl sm'), h = el('tr');
+    ['Completado', 'Tipo de trabajo', 'Recibo', 'Proveedor', 'Departamento', 'Factura', 'Comprador', 'Bultos', 'Piezas', 'Monto', 'Contenedor / furgón'].forEach(n => h.append(el('th', '', n))); t.append(h);
+    x.ls.forEach(l => { const tr = el('tr'), c = el('input'), td = el('td'); c.type = 'checkbox'; c.checked = l.ok;
+      c.onchange = () => { const o = ntHLista().find(y => y.id === x.id); o.lineas.find(y => y.recibo === l.recibo).hecho = c.checked; ntHPut(o); ntHPintar(); ntHSync(); };
+      td.append(c); tr.append(td); [l.trabajo, l.recibo, l.proveedor, l.depto, l.factura, l.comprador, mil(l.bultos), mil(l.piezas), ntMonto(l.monto), [l.cont, l.tam].filter(Boolean).join(' · ')].forEach(v => tr.append(el('td', '', v))); t.append(tr); });
+    w.append(t); d.append(s, w); box.append(d);
+  });
+}
+const ntBod = v => (BODEGAS.find(b => b.v === v) || { t: v || '' }).t;
+function ntHExcel() {   // pregunta qué Excel y de qué fechas
+  const d = el('dialog', 'nt-dlg'), sel = el('select'), de = el('input'), a = el('input'), pe = el('input'), si = el('button', 'primary', 'Descargar'), no = el('button', 'small', 'Cancelar');
+  [['det', 'Detallado: proveedores y recibos'], ['res', 'Resumen: una línea por embarque']].forEach(([v, t]) => sel.append(Object.assign(el('option', '', t), { value: v })));
+  de.type = a.type = 'date'; pe.type = 'checkbox'; pe.checked = ntHPend; si.type = no.type = 'button';
+  const campo = (t, x) => { const l = el('label', 'nt-nombre'); l.append(el('span', '', t), x); return l; }, chk = el('label'); chk.append(pe, ' Solo pendientes');
+  d.append(el('h3', '', 'Descargar Excel'), campo('Tipo de Excel', sel), campo('Fecha programada desde (opcional)', de), campo('Hasta (opcional)', a), chk, si, no);
+  no.onclick = () => d.close(); d.onclose = () => d.remove();
+  si.onclick = async () => { si.disabled = true; if (await ntHArchivo(sel.value, de.value, a.value, pe.checked)) d.close(); else si.disabled = false; };
+  document.body.append(d); d.showModal();
+}
+async function ntHArchivo(tipo, desde, hasta, pend) {
+  const envios = ntHDatos(true).map(x => ({ ...x, ls: x.ls.filter(l => (!desde || l.fecha >= desde) && (!hasta || l.fecha <= hasta) && (!pend || !l.ok)) })).filter(x => x.ls.length);
+  if (!envios.length) { toast('No hay datos con ese filtro'); return false; }
+  try {
+    if (!window.ExcelJS) await loadScript('https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js');
+    const res = tipo === 'res', suma = (ls, k) => ls.reduce((t, l) => t + (l[k] || 0), 0), unicos = (ls, k) => new Set(ls.map(l => l[k])).size;
+    const cab = res ? [['Embarque', 11], ['Fecha programada', 18], ['Tipo', 13], ['Vía', 7], ['Bodega', 14], ['Tramitador', 18], ['Departamentos', 14], ['Facturas', 10], ['Recibos', 10], ['Bultos', 10], ['Piezas', 12], ['Monto', 14], ['Recibos completados', 20], ['Avance piezas', 14]]
+      : [['Fecha programada', 18], ['Embarque', 11], ['Tipo', 13], ['Vía', 7], ['Bodega', 14], ['Tramitador', 18], ['Recibo', 11], ['Proveedor', 42], ['Departamento', 22], ['Factura', 16], ['Comprador', 20], ['Bultos', 9], ['Piezas', 11], ['Monto', 13], ['Contenedor / furgón', 24], ['Estado', 13], ['Tipo de trabajo', 24], ['Enviado por', 18]];
+    const filas = res ? envios.map(x => { const p = suma(x.ls, 'piezas'); return [x.emb, [...new Set(x.ls.map(l => ntFechaTxt(l.fecha)))].join(', '), x.tipo, x.via, ntBod(x.bodega), x.tramitador || '', unicos(x.ls, 'depto'), unicos(x.ls, 'factura'), x.ls.length, suma(x.ls, 'bultos'), p, suma(x.ls, 'monto'), x.ls.filter(l => l.ok).length, p ? x.ls.reduce((t, l) => t + l.piezas * l.avance, 0) / p : 0]; })
+      : envios.flatMap(x => x.ls.map(l => [ntFechaTxt(l.fecha), x.emb, x.tipo, x.via, ntBod(x.bodega), x.tramitador || '', l.recibo, l.proveedor, l.depto, l.factura, l.comprador, l.bultos, l.piezas, l.monto, [l.cont, l.tam].filter(Boolean).join(' · '), l.ok ? 'Completado' : 'Pendiente', l.trabajo, x.usuario]));
+    const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet(res ? 'Resumen' : 'Detallado', { views: [{ state: 'frozen', ySplit: 4, showGridLines: false }] });
+    const azul = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0D6F88' } }, blanco = { name: 'Calibri', bold: true, color: { argb: 'FFFFFFFF' } };
+    ws.mergeCells(1, 1, 1, cab.length); Object.assign(ws.getCell('A1'), { value: 'HISTORIAL DE NOTIFICACIONES · ' + (res ? 'RESUMEN' : 'DETALLADO'), fill: azul, font: { ...blanco, size: 16 } }); ws.getRow(1).height = 32;
+    ws.getCell('A2').value = 'Grupo Primavera Holding · Departamento de Tráfico · generado el ' + new Date().toLocaleString('es-PA');
+    cab.forEach(([h, an], i) => { ws.getColumn(i + 1).width = an; Object.assign(ws.getRow(4).getCell(i + 1), { value: h, fill: azul, font: blanco }); if (h === 'Piezas') ws.getColumn(i + 1).numFmt = '#,##0'; if (h === 'Monto') ws.getColumn(i + 1).numFmt = '#,##0.00'; if (h === 'Avance piezas') ws.getColumn(i + 1).numFmt = '0%'; });
+    filas.forEach(f => ws.addRow(f)); ws.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4, column: cab.length } };
+    const lk = el('a'); lk.href = URL.createObjectURL(new Blob([await wb.xlsx.writeBuffer()])); lk.download = 'Notificaciones ' + (res ? 'resumen ' : 'detallado ') + new Date().toISOString().slice(0, 10) + '.xlsx'; lk.click(); setTimeout(() => URL.revokeObjectURL(lk.href), 5000);
+    return true;
+  } catch (e) { toast('No se pudo descargar: ' + (e.message || e)); return false; }
+}
+setInterval(() => { if (!document.hidden && vistaActual === 'notif' && !$('#ntHist').contains(document.activeElement)) ntHSync(); }, 120000);
+ntHPintar(); ntHSync();
 $('#ntIn').onchange = e => { ntAgregar([...e.target.files]); e.target.value = ''; };
 ['dragover', 'dragenter'].forEach(e => $('#ntDrop').addEventListener(e, ev => { ev.preventDefault(); $('#ntDrop').classList.add('over'); }));
 ['dragleave', 'drop'].forEach(e => $('#ntDrop').addEventListener(e, () => $('#ntDrop').classList.remove('over')));
