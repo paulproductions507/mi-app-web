@@ -744,15 +744,22 @@ input[type=date]:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 .25
 /* ================= Utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
 const memoria = {};
+// Respaldo en IndexedDB para cuando localStorage está lleno o bloqueado
+const respaldo = fn => new Promise((ok, no) => { const r = indexedDB.open('rt-respaldo', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv');
+  r.onsuccess = () => { const db = r.result, t = db.transaction('kv', 'readwrite'), q = fn(t.objectStore('kv')); t.oncomplete = () => { db.close(); ok(q && q.result); }; t.onerror = t.onabort = () => { db.close(); no(t.error); }; }; r.onerror = () => no(r.error); });
+const enRespaldo = new Set();
+let avisoDisco = false;
 const store = {
-  get(k, d) { if (k in memoria) return JSON.parse(memoria[k]); try { const v = localStorage.getItem('rt.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  get(k, d) { try { const v = k in memoria ? memoria[k] : localStorage.getItem('rt.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
   set(k, v) {
-    const t = JSON.stringify(v);
-    try { localStorage.setItem('rt.' + k, t); delete memoria[k]; return; } catch (e) {}
-    try { localStorage.removeItem('rt.tipoProv'); localStorage.setItem('rt.' + k, t); delete memoria[k]; }   // tipoProv es caché: se puede borrar
-    catch (e) { memoria[k] = t; try { toast('Este equipo no está guardando datos: almacenamiento lleno o bloqueado'); } catch (_) {} }
+    const t = JSON.stringify(v), guardar = () => { localStorage.setItem('rt.' + k, t); delete memoria[k]; if (enRespaldo.delete(k)) respaldo(st => st.delete(k)).catch(() => {}); };
+    try { return guardar(); } catch (e) {}
+    try { localStorage.removeItem('rt.tipoProv'); return guardar(); } catch (e) {}
+    memoria[k] = t; enRespaldo.add(k);
+    respaldo(st => st.put(t, k)).then(() => { try { localStorage.removeItem('rt.' + k); } catch (e) {} })
+      .catch(() => { if (!avisoDisco) { avisoDisco = true; try { toast('No se pueden guardar datos: revisa el espacio del disco o los permisos del navegador'); } catch (e) {} } });
   },
-  del(k) { delete memoria[k]; try { localStorage.removeItem('rt.' + k); } catch (e) {} }
+  del(k) { delete memoria[k]; enRespaldo.delete(k); respaldo(st => st.delete(k)).catch(() => {}); try { localStorage.removeItem('rt.' + k); } catch (e) {} }
 };
 const norm = s => String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '')
   .replace(/[–—−]/g, '-').replace(/\s+/g, ' ').trim().toUpperCase();
@@ -3162,7 +3169,7 @@ function ntPintar() {
       else if (i === 4 && r) { const inp = el('input'); inp.type = 'text'; inp.value = v || ''; inp.setAttribute('list', 'ntDeps'); inp.onchange = () => { r.depto = inp.value.trim(); ntPintar(); }; td.append(inp); }
       else if (i === 6 && r) { const inp = el('input'); inp.type = 'number'; inp.min = 0; inp.value = v; inp.disabled = !!r.env && r.env.estado !== 'error'; inp.onchange = () => { r.bultos = ntNum(inp.value); ntPintar(); }; td.append(inp, el('small', '', r.ins && r.ins.cant ? 'de ' + r.ins.cant : '')); }
       else if (i === 8 && r) { const inp = el('input'); inp.type = 'text'; inp.inputMode = 'decimal'; inp.value = r.monto ? ntMonto(r.monto) : ''; inp.disabled = !!r.env && r.env.estado !== 'error'; inp.onchange = () => { r.montoMan = inp.value.trim() ? ntNum(inp.value) : null; ntPintar(); }; td.append(inp); }
-      else { td.textContent = v; if (i === 2 && r && r.nombre && !r.codigo) ntCrearProv(td, r.nombre); }
+      else { td.textContent = v; if (i === 5 && r && r.ins) { td.dataset.comp = r.ins.comprador; td.textContent = ntNombre(r.ins.comprador); } if (i === 2 && r && r.nombre && !r.codigo) ntCrearProv(td, r.nombre); }
       tr.append(td); }); tb.append(tr); });
   t.append(tb); w.append(t); box.append(w, dl); ntAcciones(box);
 }
@@ -3183,7 +3190,7 @@ function ntAcciones(box) {
   b.type = 'button'; b.disabled = !pend.length; b.onclick = () => ntEnviar(pend); l.append(el('span', '', 'Bodega que recibe'), sb); bar.append(l, b); box.append(bar);
   new Map(nuevos.filter(r => r.ins && r.ins.comprador).map(r => [norm(r.ins.comprador).trim(), r.ins.comprador.trim()])).forEach((c, k) => {
     const lb = el('label', 'pw-f'), i = el('input'); i.type = 'text'; i.value = ntNombre(c);
-    i.onchange = () => { if (i.value.trim()) ntNom[k] = i.value.trim(); else ntNom[k] = ''; store.set('ntNombres', ntNom); idb('readwrite', st => st.put(ntNom, 'ntNombres')).catch(() => {}); i.value = ntNombre(c); };
+    i.onchange = () => { if (i.value.trim()) ntNom[k] = i.value.trim(); else ntNom[k] = ''; store.set('ntNombres', ntNom); idb('readwrite', st => st.put(ntNom, 'ntNombres')).then(() => toast('Comprador guardado ✓')).catch(() => toast('No se pudo guardar el nombre')); document.querySelectorAll('#ntRes td[data-comp]').forEach(td => { td.textContent = ntNombre(td.dataset.comp); }); i.value = ntNombre(c); };
     i.oninput = () => { ntNom[k] = i.value.trim(); };
     lb.append(el('span', '', 'Nombre en el saludo de ' + c), i); box.append(lb);
     const d = nt.dest[k] || (nt.dest[k] = { comp: true, asis: true }), ch = el('div', 'checks');
@@ -3207,10 +3214,10 @@ function ntCorreos(lista, para, quien) {
     const repro = g.some(r => r.repro), tit = repro ? 'REPROGRAMACIÓN DE CARGA' : 'CARGA PROGRAMADA', d = (quien && nt.dest[norm(quien).trim()]) || { comp: true, asis: true };
     const saludo = !quien ? '¡Atención Equipo de Bodega!' : d.comp ? 'Estimado comprador, <a href="mailto:{{CORREO}}" style="color:#0f6cbd;text-decoration:none;font-weight:600;">@' + esc(ntNombre(quien)) + '</a>' : 'Estimados asistentes de ' + esc(ntNombre(quien)) + ':';
     return { para, deptos, comp: d.comp, asis: d.asis, adjuntos: [...new Set(g.flatMap(r => r.adj.map(a => a.nombre)))],
-      asunto: '** ' + (nt.emb ? 'EMBARQUE #' + nt.emb : 'RECIBOS') + ' | ' + tit + ' ' + fechas + ' | BODEGA ' + bod + (quien ? ' | ' + quien + ' | ' + deptos.join(', ') : '') + parte + ' **',
+      asunto: '** ' + (nt.emb ? 'EMBARQUE #' + nt.emb : 'RECIBOS') + ' | ' + tit + ' ' + fechas + ' | BODEGA ' + bod + (quien ? ' | ' + ntNombre(quien) + ' | ' + deptos.join(', ') : '') + parte + ' **',
       html: htmlCorreo({ titulo: tit, saludo, parrafos: ['La carga ' + (repro ? 'fue reprogramada y ahora llega' : 'programada llega') + ' el <b>' + fechas + '</b> a la bodega <b>' + esc(bod) + '</b>.', 'Se adjuntan los recibos y facturas de esta carga.' + (g.some(r => r.ins.cont) ? ' Contenedor: ' + esc([...new Set(g.map(r => r.ins.cont).filter(Boolean))].join(', ')) + '.' : '')],
         cuerpo: tablaHtml([['Fecha programada'], ['Bodega'], ['Departamento'], ['Recibo'], ['Proveedor'], ['Factura'], ['Comprador'], ['Bultos', 1], ['Piezas', 1]],
-          g.map(r => [ntFechaTxt(r.fecha), bod, r.depto.trim(), r.recibo, (r.codigo ? r.codigo + ' · ' : '') + r.nombre, r.factProv + (r.facturas.length ? '' : ' (sin PDF)'), r.ins.comprador, String(r.bultos), mil(r.piezas)])) }) };
+          g.map(r => [ntFechaTxt(r.fecha), bod, r.depto.trim(), r.recibo, (r.codigo ? r.codigo + ' · ' : '') + r.nombre, r.factProv + (r.facturas.length ? '' : ' (sin PDF)'), ntNombre(r.ins.comprador), String(r.bultos), mil(r.piezas)])) }) };
   });
 }
 let _ntPrueba = false, _ntToques = [];   // no se guarda: al abrir la app siempre es producción
@@ -3281,6 +3288,12 @@ $('#ntIn').onchange = e => { ntAgregar([...e.target.files]); e.target.value = ''
 ['dragover', 'dragenter'].forEach(e => $('#ntDrop').addEventListener(e, ev => { ev.preventDefault(); $('#ntDrop').classList.add('over'); }));
 ['dragleave', 'drop'].forEach(e => $('#ntDrop').addEventListener(e, () => $('#ntDrop').classList.remove('over')));
 $('#ntDrop').addEventListener('drop', ev => { ev.preventDefault(); ntAgregar([...ev.dataTransfer.files]); });
+// recupera lo que quedó en el respaldo
+(async () => { try {
+  const ks = await respaldo(st => st.getAllKeys()); if (!ks || !ks.length) return;
+  for (const k of ks) { const v = await respaldo(st => st.get(k)); if (!(k in memoria)) { memoria[k] = v; enRespaldo.add(k); } }
+  extras = store.get('extras', []); rebuildMap(); pintarRecientes(); pintarUsuario(); pintarCola();
+} catch (e) {} })();
 window.RT = { dialog, buscarCodigo, parseRecibo, detectDepto, buildName, limpiar, norm, listo, state, getListas: () => LISTAS };
 </script>
 </body>
