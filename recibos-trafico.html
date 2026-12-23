@@ -3114,32 +3114,70 @@ const ntEstado = (r, ok) => r.env ? ({ cola: 'Enviando… sale en minutos', ok: 
 function ntAcciones(box) {
   const pend = nt.recibos.filter(r => r.file && r.nombre && ntDeptoOk(r) && (!r.env || r.env.estado === 'error')), nuevos = nt.recibos.filter(r => !r.env || r.env.estado === 'error');
   if (!nuevos.length) return;
-  const bar = el('div', 'wiz-nav'), sb = el('select'), b = el('button', 'primary', 'Enviar notificaciones' + (pend.length ? ' (' + pend.length + ')' : '')), l = el('label', 'pw-f');
+  const bar = el('div', 'wiz-nav'), sb = el('select'), b = el('button', 'primary', (ntEsPrueba() ? 'Enviar PRUEBA' : 'Enviar notificaciones') + (pend.length ? ' (' + pend.length + ')' : '')), l = el('label', 'pw-f');
   BODEGAS.forEach(x => sb.append(Object.assign(el('option', '', x.t), { value: x.v }))); sb.value = nt.bodega || store.get('bodega', 'CDF'); sb.onchange = () => { nt.bodega = sb.value; };
   b.type = 'button'; b.disabled = !pend.length; b.onclick = () => ntEnviar(pend); l.append(el('span', '', 'Bodega que recibe'), sb); bar.append(l, b); box.append(bar);
   if (pend.length < nuevos.length) box.append(el('p', 'hint', 'No se envían los recibos sin proveedor (sube el reporte) o sin departamento válido.'));
 }
+const NT_MAX = 20 * 1048576;   // tope de adjuntos por correo; si se pasa, sale en partes
+function ntPartes(lista) {
+  const partes = [[]]; let peso = 0;
+  lista.forEach(r => { const p = r.adj.reduce((t, a) => t + a.file.size, 0); if (partes[partes.length - 1].length && peso + p > NT_MAX) { partes.push([]); peso = 0; } partes[partes.length - 1].push(r); peso += p; });
+  return partes;
+}
+function ntCorreos(lista, para, quien) {
+  const partes = ntPartes(lista);
+  return partes.map((g, n) => {
+    const deptos = [...new Set(g.map(r => r.depto.trim()))], parte = partes.length > 1 ? ' | PARTE ' + (n + 1) + ' DE ' + partes.length : '';
+    return { para, deptos, adjuntos: [...new Set(g.flatMap(r => r.adj.map(a => a.nombre)))],
+      asunto: '** ' + (nt.emb ? 'EMBARQUE #' + nt.emb : 'RECIBOS') + ' | ' + (quien || 'BODEGA') + (quien ? ' | ' + deptos.join(', ') : '') + ' | NOTIFICACIÓN' + parte + ' **',
+      html: htmlCorreo({ titulo: 'RECIBOS RECIBIDOS', saludo: quien ? '¡Hola, ' + esc(quien) + '!' : '¡Atención Equipo de Bodega!', parrafos: ['Se adjuntan los recibos y facturas detallados a continuación.'],
+        cuerpo: tablaHtml([['Departamento'], ['Recibo'], ['Proveedor'], ['Factura'], ['Comprador'], ['Bultos', 1], ['Piezas', 1]],
+          g.map(r => [r.depto.trim(), r.recibo, (r.codigo ? r.codigo + ' · ' : '') + r.nombre, r.factProv + (r.facturas.length ? '' : ' (sin PDF)'), r.ins.comprador, String(r.bultos), mil(r.piezas)])) }) };
+  });
+}
+let _ntPrueba = false, _ntToques = [];   // no se guarda: al abrir la app siempre es producción
+const ntEsPrueba = () => _ntPrueba;
+function ntModoPrueba(v) {
+  _ntPrueba = v; let av = $('#ntPruebaAv'); if (av) av.remove();
+  if (v) {
+    const x = el('button', 'small', 'Salir de prueba'); x.type = 'button'; x.onclick = () => ntModoPrueba(false);
+    av = el('div', 'warn', 'MODO PRUEBA activo: los correos solo van a la fila PRUEBA. '); av.id = 'ntPruebaAv'; av.append(x); $('#ntDrop').before(av);
+  }
+  ntPintar();
+}
+$('#tNotif').style.userSelect = 'none';
+$('#tNotif').addEventListener('click', () => {   // 5 toques seguidos (en 3 segundos) activan o quitan el modo prueba
+  const t = Date.now(); _ntToques = _ntToques.filter(x => t - x < 3000).concat(t);
+  if (_ntToques.length >= 5) { _ntToques = []; ntModoPrueba(!_ntPrueba); toast(_ntPrueba ? 'Modo prueba activado' : 'Modo producción'); }
+});
 async function ntEnviar(pend) {
   if (!vigilarSesion()) return;
-  if (!(await preguntar({ titulo: '¿Enviar ' + pend.length + (pend.length === 1 ? ' notificación?' : ' notificaciones?'), texto: 'Cada recibo sale a bodega y a los compradores de su departamento, con el recibo y su factura adjuntos.', si: 'Enviar', no: 'Cancelar' }))) return;
-  const bod = nt.bodega || store.get('bodega', 'CDF');
-  for (const r of pend) {
-    const reg = { id: 'nt' + r.recibo, ajuste: 'NOTIFICACION', recibo: r.recibo, depto: r.depto.trim(), bodega: bod, envios: [] }, nom = nombreSeguro('RECIBO ' + r.recibo + ' ' + (r.nombre || '')) + '.pdf';
-    const adj = [{ file: r.file, nombre: nom }].concat(r.facturas.map((f, i) => ({ file: f, nombre: nombreSeguro('FACTURA ' + r.factProv + ' ' + r.recibo + (i ? ' ' + (i + 1) : '')) + '.pdf' })));
-    const correos = [{ para: 'todos', asunto: '** RECIBO #' + r.recibo + ' | ' + (r.nombre || '') + ' | ' + reg.depto + ' | NOTIFICACIÓN **', adjuntos: adj.map(a => a.nombre),
-      html: htmlCorreo({ titulo: 'RECIBO RECIBIDO', saludo: '¡Atención Equipo de Bodega y Compras!<br><b>[' + esc(reg.depto) + ']</b>', parrafos: ['Se adjuntan los documentos del recibo <b>#' + esc(r.recibo) + '</b> de <b>' + esc(r.nombre || '') + '</b> (factura ' + esc(r.factProv) + ').'],
-        cuerpo: kvHtml([['Recibo', r.recibo], ['Proveedor', (r.codigo ? r.codigo + ' · ' : '') + r.nombre], ['Departamento', reg.depto], ['Comprador', r.ins ? r.ins.comprador : ''], ['Bultos', String(r.bultos)], ['Piezas', mil(r.piezas)], ['Factura', r.factProv]]) }) }];
-    r.env = await parcEnviar(reg, 4, adj, correos); ntPintar();
-  }
-  const fallo = pend.filter(r => r.env.estado === 'error');
-  if (fallo.length) dialog({ tipo: 'warn', titulo: 'No se pudo subir', texto: fallo.length + ' no llegaron a Dropbox (' + (fallo[0].env.error || 'sin conexión') + '). Toca «Enviar notificaciones» otra vez.' });
-  else dialog({ tipo: 'ok', titulo: 'Listo', texto: 'Los recibos salen a bodega y compras en unos minutos; aquí verás «Notificado ✓».' });
+  const sinComp = pend.filter(r => !(r.ins && r.ins.comprador));
+  if (sinComp.length) return dialog({ tipo: 'warn', titulo: 'Falta el comprador', texto: 'Recibos sin comprador en el Excel: ' + sinComp.map(r => r.recibo).join(', ') + '. Corrige el instructivo y súbelo otra vez.' });
+  const usados = new Map();
+  pend.forEach(r => { r.adj = [[r.file, 'RECIBO ' + r.recibo + ' ' + r.nombre]].concat(r.facturas.map((f, i) => [f, 'FACTURA ' + r.factProv + ' ' + r.recibo + (i ? ' ' + (i + 1) : '')]))
+    .map(([file, n]) => { if (!usados.has(file)) usados.set(file, nombreSeguro(n) + '.pdf'); return { file, nombre: usados.get(file) }; }); });
+  const orden = [...pend].sort((a, b) => a.depto.localeCompare(b.depto, 'es') || a.recibo.localeCompare(b.recibo));
+  const comps = new Map(); orden.forEach(r => { const k = norm(r.ins.comprador).trim(); if (!comps.has(k)) comps.set(k, []); comps.get(k).push(r); });
+  const correos = ntCorreos(orden, 'bodega').concat([...comps.values()].flatMap(g => ntCorreos(g, 'compras', g[0].ins.comprador.trim())));
+  const prueba = ntEsPrueba();
+  if (prueba) correos.forEach(c => { c.deptos = ['PRUEBA']; c.asunto = 'PRUEBA · ' + c.asunto; });   // los destinatarios salen solo de la fila PRUEBA
+  const fuera = nt.recibos.filter(r => !pend.includes(r) && !r.env).length;
+  if (!(await preguntar({ titulo: '¿Enviar ' + correos.length + (prueba ? ' correos de PRUEBA?' : ' correos REALES?'), texto: (prueba ? 'Solo llegan a las direcciones de la fila PRUEBA. ' : '') + 'Bodega y ' + comps.size + (comps.size === 1 ? ' comprador' : ' compradores') + ', con ' + pend.length + ' recibos.' + (fuera ? ' Quedan ' + fuera + ' recibos fuera: revisa la tabla.' : ''), si: 'Enviar', no: 'Cancelar' }))) return;
+  const emb = nt.emb || pend[0].recibo, depto = (orden.find(r => norm(r.depto).trim() !== 'PRUEBA') || orden[0]).depto.trim();
+  const reg = { id: 'nt' + emb + '-' + Date.now().toString(36), ajuste: 'NOTIFICACION', recibo: prueba ? 'PRUEBA ' + emb : emb, depto: prueba ? 'PRUEBA' : depto, bodega: nt.bodega || store.get('bodega', 'CDF'), envios: [] };
+  const env = await parcEnviar(reg, 4, [...usados].map(([file, nombre]) => ({ file, nombre })), correos);
+  if (!prueba) pend.forEach(r => { r.env = env; });   // la prueba no marca los recibos: luego se envían de verdad
+  ntPintar();
+  if (env.estado === 'error') dialog({ tipo: 'warn', titulo: 'No se pudo subir', texto: 'No llegó a Dropbox (' + (env.error || 'sin conexión') + '). Toca «Enviar notificaciones» otra vez.' });
+  else dialog({ tipo: 'ok', titulo: 'Listo', texto: prueba ? 'La prueba sale en unos minutos. Cuando esté bien, toca «Salir de prueba» y envía.' : 'Los correos salen en unos minutos; aquí verás «Notificado ✓».' });
 }
 let _ntRev = false;
 async function ntRevisar() {
   if (_ntRev || !dbxConectado() || !nt.recibos.some(r => r.env && r.env.estado === 'cola')) return; _ntRev = true;
   try {
-    let n = 0; for (const r of nt.recibos.filter(x => x.env && x.env.estado === 'cola')) if (await existe(DBX_CONF + '/' + r.env.json + '.ok')) { r.env.estado = 'ok'; n++; try { await dbxApi('files/delete_v2', { path: DBX_CONF + '/' + r.env.json + '.ok' }); } catch (e) {} }
+    let n = 0; for (const r of nt.recibos.filter(x => x.env && x.env.estado === 'cola')) if (r.env.estado === 'cola' && await existe(DBX_CONF + '/' + r.env.json + '.ok')) { r.env.estado = 'ok'; n++; try { await dbxApi('files/delete_v2', { path: DBX_CONF + '/' + r.env.json + '.ok' }); } catch (e) {} }
     if (n) { ntPintar(); if (!nt.recibos.some(r => r.env && r.env.estado === 'cola')) dialog({ tipo: 'ok', titulo: 'Notificaciones entregadas', texto: 'Los correos de los recibos ya fueron enviados a bodega y compras.' }); }
   } catch (e) {} finally { _ntRev = false; }
 }
