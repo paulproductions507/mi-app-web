@@ -3270,10 +3270,10 @@ function ntTabla(cols, filas) {
   const todas = [cols.map(c => c[0])].concat(filas), u = todas.length - 1;
   return '<table cellspacing="0" style="border-collapse:separate;border-spacing:0;width:100%;margin:6px 0 12px 0;">' + todas.map((f, y) => '<tr>' + f.map((v, x) => {
     const z = f.length - 1, rad = (y === 0 && x === 0 ? 'border-top-left-radius:12px;' : '') + (y === 0 && x === z ? 'border-top-right-radius:12px;' : '') + (y === u && x === 0 ? 'border-bottom-left-radius:12px;' : '') + (y === u && x === z ? 'border-bottom-right-radius:12px;' : '');
-    return '<td style="border-right:1px solid #cbd5e1;border-bottom:1px solid #cbd5e1;' + (x === 0 ? 'border-left:1px solid #cbd5e1;' : '') + (y === 0 ? 'border-top:1px solid #cbd5e1;background-color:#0c4352;color:#ffffff;font-weight:700;font-size:12px;' : 'font-size:13px;') + 'padding:8px 7px;text-align:' + (cols[x][1] ? 'right' : 'left') + ';' + rad + '">' + esc(v) + '</td>';
+    return '<td style="border-right:1px solid #cbd5e1;border-bottom:1px solid #cbd5e1;' + (x === 0 ? 'border-left:1px solid #cbd5e1;' : '') + (y === 0 ? 'border-top:1px solid #cbd5e1;background-color:#0c4352;color:#ffffff;font-weight:700;font-size:12px;' : 'font-size:13px;') + 'padding:' + (y === 0 ? 16 : 15) + 'px 8px;vertical-align:middle;text-align:' + (cols[x][1] ? 'right' : 'left') + ';' + rad + '">' + esc(v) + '</td>';
   }).join('') + '</tr>').join('') + '</table>';
 }
-const ntTotales2 = t => '<table cellspacing="0" style="border-collapse:separate;width:100%;border:1px solid #cbd5e1;border-radius:12px;background-color:#f8fafc;"><tr>' + t.map(([k, n], i) => '<td style="padding:10px;text-align:center;font-size:14px;' + (i ? 'border-left:1px solid #cbd5e1;' : '') + '">Total de ' + k.toLowerCase() + ': <b>' + n + '</b></td>').join('') + '</tr></table>';
+const ntTotales2 = t => '<table cellspacing="0" style="border-collapse:separate;width:100%;border:1px solid #cbd5e1;border-radius:12px;background-color:#f8fafc;"><tr>' + t.map(([k, n], i) => '<td style="padding:15px 10px;text-align:center;font-size:14px;' + (i ? 'border-left:1px solid #cbd5e1;' : '') + '">Total de ' + k.toLowerCase() + ': <b>' + n + '</b></td>').join('') + '</tr></table>';
 function ntCorreos(lista, para, quien) {
   const partes = ntPartes(lista);
   return partes.map((g, n) => {
@@ -3283,7 +3283,7 @@ function ntCorreos(lista, para, quien) {
     const saludo = !quien ? '¡Atención, Equipo de Bodega ' + esc(bod) + '!' : d.comp ? 'Estimado comprador, <a href="mailto:{{CORREO}}" style="color:#0f6cbd;text-decoration:none;font-weight:600;">@' + esc(ntNombre(quien)) + '</a>' : 'Estimados asistentes de ' + esc(ntNombre(quien)) + ':';
     return { para, deptos, comp: d.comp, asis: d.asis, adjuntos: [...new Set(g.flatMap(r => r.adj.map(a => a.nombre)))],
       asunto: '** DOCUMENTACIÓN DE CARGA ' + (repro ? 'REPROGRAMADA' : 'PROGRAMADA') + (nt.emb ? ' | EMBARQUE #' + nt.emb : '') + ' | ' + mil(g.reduce((t, r) => t + r.bultos, 0)) + ' CARTONES | ' + (imp ? 'IMPORTACIÓN' : 'ZONA LIBRE') + ' | BODEGA ' + bod + parte + ' **',
-      html: htmlCorreo({ titulo: tit, saludo, ancho: 1160, sub: 'Tramitador: <b>' + esc(ntTram()) + '</b>', parrafos: ['La carga ' + (repro ? 'fue reprogramada para el' : 'está programada para el') + ' <b>' + fechas + '</b> a la bodega <b>' + esc(bod) + '</b>.', 'Se adjunta la documentación correspondiente (' + ['recibo'].concat(g.some(r => r.facturas.length) ? ['factura'] : [], g.some(r => r.empaques.length) ? ['packing list'] : []).join(', ') + ').'].concat(quien ? ['<b>Favor dar seguimiento a los recibos indicados.</b>'] : []),
+      html: htmlCorreo({ titulo: tit, saludo, ancho: 1160, sub: '<b style="font-size:20px;color:#0f172a;">Tramitador: ' + esc(ntTram()) + '</b>', parrafos: ['La carga ' + (repro ? 'fue reprogramada para el' : 'está programada para el') + ' <b>' + fechas + '</b> a la bodega <b>' + esc(bod) + '</b>.', 'Se adjunta la documentación correspondiente (' + ['recibo'].concat(g.some(r => r.facturas.length) ? ['factura'] : [], g.some(r => r.empaques.length) ? ['packing list'] : []).join(', ') + ').'].concat(quien ? ['<b>Favor dar seguimiento a los recibos indicados.</b>'] : []),
         cuerpo: ntTabla([['Fecha programada'], ['Bodega'], ['Departamento'], ['Recibo'], ['Proveedor', 0, 220], ['Factura'], ...(imp || g.some(r => r.cont || r.tam) ? [['Equipo'], ['Tipo']] : []), ['Comprador'], ['Bultos', 1], ['Piezas', 1]],
           g.map(r => [ntFechaCorta(r.fecha), bod, r.depto.trim(), r.recibo, (r.codigo ? r.codigo + ' · ' : '') + r.nombre, r.factProv + (r.facturas.length ? '' : ' (sin PDF)'), ...(imp || g.some(x => x.cont || x.tam) ? [r.cont || '—', r.tam || '—'] : []), ntNombre(ntComp(r)), String(r.bultos), mil(r.piezas)]))
           + ntTotales2((quien ? [] : [['Equipos', Math.max(1, parseInt($('#ntEq').value, 10) || 1)]]).concat([['Departamentos', new Set(g.map(r => r.depto.trim())).size], ['Facturas', new Set(g.map(r => r.factProv)).size], ['Bultos', mil(g.reduce((t, r) => t + r.bultos, 0))], ['Piezas', mil(g.reduce((t, r) => t + r.piezas, 0))]])) }) };
@@ -3338,8 +3338,8 @@ async function ntRevisar() {
       const base = DBX_CONF + '/' + x.json, listo = await existe(base + '.ok'), sp = !listo && !x.sp && await existe(base + '.sp.ok');
       if (!listo && !sp) continue;
       if (listo) {   // el flujo confirma al enviar; el correo tarda cerca de 1 minuto en llegar
-        if (!x.okT) { store.set('ntEnvios', ntEnvios().map(y => y.json === x.json ? { ...y, sp: true, okT: Date.now() } : y)); setTimeout(ntRevisar, 60000); continue; }
-        if (Date.now() - x.okT < 60000) continue;
+        if (!x.okT) { store.set('ntEnvios', ntEnvios().map(y => y.json === x.json ? { ...y, sp: true, okT: Date.now() } : y)); setTimeout(ntRevisar, 68000); continue; }
+        if (Date.now() - x.okT < 68000) continue;
       }
       store.set('ntEnvios', listo ? ntEnvios().filter(y => y.json !== x.json) : ntEnvios().map(y => y.json === x.json ? { ...y, sp: true } : y));
       if (!listo) { dialog({ tipo: 'ok', titulo: 'Llegó a SharePoint', texto: 'Embarque ' + x.emb + ': ahora se envían los correos.', auto: 3000 }); continue; }
@@ -3389,7 +3389,7 @@ async function ntHSync() {
 }
 function ntHDatos(todos) {
   const hechos = new Set(listaHist().map(x => String(x.recibo)));   // lo que ya salió en «Recibo completado»
-  return ntHLista().filter(x => x.lineas.length && !!x.prueba === ntEsPrueba()).map(x => {
+  return ntHLista().filter(x => x.lineas.length && !x.borrado && !!x.prueba === ntEsPrueba()).map(x => {
     const ls = x.lineas.map(l => {   // tipo de trabajo: parcial si tiene solicitudes en «Recibos parciales»; completo si salió en «Recibo completado»
       const ps = parcs().filter(p => String(p.recibo) === String(l.recibo)), total = Math.max(0, ...ps.map(p => p.piezasTotal || 0)) || l.piezas;
       const av = ps.length && total ? Math.min(1, ps.reduce((t, p) => t + (+efectivo(p) || 0), 0) / total) : hechos.has(String(l.recibo)) ? 1 : 0;
@@ -3408,6 +3408,7 @@ function ntHPintar() {
   ex.type = 'button'; ex.disabled = !datos.length; ex.onclick = ntHExcel; barra.append(f, ex);
   box.append(el('h2', '', 'Historial de notificaciones'), barra); if (ntHError) box.append(el('p', 'warn', ntHError));
   if (!datos.length) box.append(el('p', 'hint', 'Todavía no hay envíos guardados.'));
+  ntHBorrados(box);
   datos.forEach(x => {
     const d = el('details', 'nt-h'), s = el('summary'); d.open = ntHAbiertos.has(x.id); d.ontoggle = () => { ntHAbiertos[d.open ? 'add' : 'delete'](x.id); };
     s.append(el('b', '', ntFechaTxt(x.lineas[0].fecha) + ' · Embarque ' + x.emb + ' · ' + x.tipo + (x.via ? ' ' + x.via : '') + ' · ' + ntBod(x.bodega) + (x.tramitador ? ' · ' + x.tramitador : '')),
@@ -3423,10 +3424,17 @@ function ntHPintar() {
     if (ntEsPrueba() && x.prueba && u && u.nombre === 'Paul Rovira' && sesionValida()) {
       const del = el('button', 'small', 'Eliminar este envío de prueba'); del.type = 'button';
       del.onclick = async () => { if (!(await preguntar({ titulo: '¿Eliminar del historial?', texto: 'Embarque ' + x.emb + ' (prueba).', si: 'Eliminar', no: 'Cancelar' }))) return;
-        const o = ntHLista().find(y => y.id === x.id); o.lineas = []; o.borrado = true; ntHPut(o); ntHPintar(); ntHSync(); };
+        const o = ntHLista().find(y => y.id === x.id); o.borrado = true; ntHPut(o); ntHPintar(); ntHSync(); };
       d.append(del);
     }
     box.append(d);
+  });
+}
+function ntHBorrados(box) {
+  const u = usuario(); if (!(ntEsPrueba() && u && u.nombre === 'Paul Rovira' && sesionValida())) return;
+  ntHLista().filter(x => x.borrado && x.prueba && x.lineas.length).forEach(x => {
+    const b = el('button', 'small', 'Restaurar embarque ' + x.emb); b.type = 'button';
+    b.onclick = () => { x.borrado = false; ntHPut(x); ntHPintar(); ntHSync(); }; box.append(b);
   });
 }
 const ntBod = v => (BODEGAS.find(b => b.v === v) || { t: v || '' }).t;
