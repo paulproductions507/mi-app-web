@@ -2682,10 +2682,10 @@ function tablaHtml(cols, filas) {
   return '<table style="border-collapse:collapse;width:100%;margin:6px 0 14px 0;"><thead><tr>' + th + '</tr></thead><tbody>' + tr + '</tbody></table>';
 }
 const kvHtml = pares => '<table style="border-collapse:collapse;margin:6px 0 14px 0;">' + pares.map(([k, v]) => '<tr><td style="padding:4px 18px 4px 0;color:#64748b;font-size:13px;">' + esc(k) + '</td><td style="padding:4px 0;font-weight:700;font-size:14px;">' + esc(v) + '</td></tr>').join('') + '</table>';
-function htmlCorreo({ titulo, saludo, parrafos = [], cuerpo = '', ancho = 820 }) {
-  return '<div style="background-color:#f1f5f9;padding:20px 12px;font-family:Segoe UI,Arial,sans-serif;"><div style="max-width:' + ancho + 'px;margin:0 auto;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:20px;padding:28px 30px;box-shadow:0 8px 24px rgba(15,23,42,0.14);color:#1e293b;font-size:14px;line-height:1.55;">'
+function htmlCorreo({ titulo, saludo, parrafos = [], cuerpo = '', ancho = 820, sub = '' }) {
+  return '<div style="background-color:#f1f5f9;padding:10px 4px;font-family:Segoe UI,Arial,sans-serif;"><div style="max-width:' + ancho + 'px;margin:0 auto;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:20px;padding:24px 18px;box-shadow:0 8px 24px rgba(15,23,42,0.14);color:#1e293b;font-size:14px;line-height:1.55;">'
     + '<span style="display:inline-block;background-color:#bbf7d0;color:#14532d;padding:5px 14px;border-radius:999px;font-size:12px;font-weight:700;letter-spacing:0.4px;">NOTIFICACIÓN DE TRÁFICO</span>'
-    + '<h1 style="margin:14px 0 18px 0;font-size:28px;line-height:1.1;font-weight:800;color:#0f172a;">' + esc(titulo) + '</h1><p style="margin:0 0 18px 0;font-size:15px;">' + saludo + '</p>'
+    + '<h1 style="margin:14px 0 18px 0;font-size:28px;line-height:1.1;font-weight:800;color:#0f172a;">' + esc(titulo) + '</h1>' + (sub ? '<p style="margin:-8px 0 16px 0;font-size:15px;">' + sub + '</p>' : '') + '<p style="margin:0 0 18px 0;font-size:15px;">' + saludo + '</p>'
     + parrafos.map(t => '<p style="margin:0 0 14px 0;">' + t + '</p>').join('') + cuerpo + '<p style="margin:18px 0 0 0;color:#64748b;font-size:13px;">Este mensaje fue generado automáticamente.</p></div></div>';
 }
 const asuntoDe = r => 'AJUSTE #' + r.ajuste + ' | RECIBO #' + r.recibo + ' | ' + r.depto + ' | SUPLIDOR [' + r.proveedor.nombre + ']';
@@ -3258,6 +3258,16 @@ function ntPartes(lista) {
   return partes;
 }
 const ntNombre = c => ntNom[norm(c).trim()] || c.trim();   // nombre que sale en el saludo
+const ntFechaCorta = f => ntFechaLarga(f).replace(/^\D+(?=\d)/, '').replace(/ de (\d{4})$/, ' $1');
+// tabla cuadriculada con las esquinas de afuera redondeadas
+function ntTabla(cols, filas) {
+  const todas = [cols.map(c => c[0])].concat(filas), u = todas.length - 1;
+  return '<table cellspacing="0" style="border-collapse:separate;border-spacing:0;width:100%;margin:6px 0 12px 0;">' + todas.map((f, y) => '<tr>' + f.map((v, x) => {
+    const z = f.length - 1, rad = (y === 0 && x === 0 ? 'border-top-left-radius:12px;' : '') + (y === 0 && x === z ? 'border-top-right-radius:12px;' : '') + (y === u && x === 0 ? 'border-bottom-left-radius:12px;' : '') + (y === u && x === z ? 'border-bottom-right-radius:12px;' : '');
+    return '<td style="border-right:1px solid #cbd5e1;border-bottom:1px solid #cbd5e1;' + (x === 0 ? 'border-left:1px solid #cbd5e1;' : '') + (y === 0 ? 'border-top:1px solid #cbd5e1;background-color:#0c4352;color:#ffffff;font-weight:700;font-size:12px;' : 'font-size:13px;') + 'padding:8px 7px;text-align:' + (cols[x][1] ? 'right' : 'left') + ';' + rad + '">' + esc(v) + '</td>';
+  }).join('') + '</tr>').join('') + '</table>';
+}
+const ntTotales2 = t => '<table cellspacing="0" style="border-collapse:separate;width:100%;border:1px solid #cbd5e1;border-radius:12px;background-color:#f8fafc;"><tr>' + t.map(([k, n], i) => '<td style="padding:10px;text-align:center;font-size:14px;' + (i ? 'border-left:1px solid #cbd5e1;' : '') + '">Total de ' + k.toLowerCase() + ': <b>' + n + '</b></td>').join('') + '</tr></table>';
 function ntCorreos(lista, para, quien) {
   const partes = ntPartes(lista);
   return partes.map((g, n) => {
@@ -3267,10 +3277,10 @@ function ntCorreos(lista, para, quien) {
     const saludo = !quien ? '¡Atención, Equipo de Bodega ' + esc(bod) + '!' : d.comp ? 'Estimado comprador, <a href="mailto:{{CORREO}}" style="color:#0f6cbd;text-decoration:none;font-weight:600;">@' + esc(ntNombre(quien)) + '</a>' : 'Estimados asistentes de ' + esc(ntNombre(quien)) + ':';
     return { para, deptos, comp: d.comp, asis: d.asis, adjuntos: [...new Set(g.flatMap(r => r.adj.map(a => a.nombre)))],
       asunto: '** DOCUMENTACIÓN DE CARGA ' + (repro ? 'REPROGRAMADA' : 'PROGRAMADA') + (nt.emb ? ' | EMBARQUE #' + nt.emb : '') + ' | ' + mil(g.reduce((t, r) => t + r.bultos, 0)) + ' CARTONES | ' + (imp ? 'IMPORTACIÓN' : 'ZONA LIBRE') + ' | BODEGA ' + bod + parte + ' **',
-      html: htmlCorreo({ titulo: tit, saludo, ancho: 960, parrafos: ['Tramitador: <b>' + esc(ntTram()) + '</b>', 'La carga ' + (repro ? 'fue reprogramada y ahora estima llegar' : 'programada estima llegar') + ' el <b>' + fechas + '</b> a la bodega <b>' + esc(bod) + '</b>.', 'Se adjuntan los recibos y facturas' + (g.some(r => r.empaques.length) ? ' y el packing list' : '') + ' de esta carga.'],
-        cuerpo: tablaHtml([['Fecha programada'], ['Bodega'], ['Departamento'], ['Recibo'], ['Proveedor', 0, 220], ['Factura'], ...(imp || g.some(r => r.cont || r.tam) ? [['Contenedor / camión'], ['Tipo']] : []), ['Comprador'], ['Bultos', 1], ['Piezas', 1]],
-          g.map(r => [ntFechaLarga(r.fecha), bod, r.depto.trim(), r.recibo, (r.codigo ? r.codigo + ' · ' : '') + r.nombre, r.factProv + (r.facturas.length ? '' : ' (sin PDF)'), ...(imp || g.some(x => x.cont || x.tam) ? [r.cont || '—', r.tam || '—'] : []), ntNombre(r.ins.comprador), String(r.bultos), mil(r.piezas)]))
-          + '<p style="margin:16px 0 0 0;font-size:15px;line-height:1.7;">' + [['Departamentos', new Set(g.map(r => r.depto.trim())).size], ['Facturas', new Set(g.map(r => r.factProv)).size], ['Bultos', mil(g.reduce((t, r) => t + r.bultos, 0))], ['Piezas', mil(g.reduce((t, r) => t + r.piezas, 0))]].map(([t, n]) => 'Total de ' + t.toLowerCase() + ': <b>' + n + '</b>').join('<br>') + '</p>' }) };
+      html: htmlCorreo({ titulo: tit, saludo, ancho: 1160, sub: 'Tramitador: <b>' + esc(ntTram()) + '</b>', parrafos: ['La carga ' + (repro ? 'fue reprogramada para el' : 'está programada para el') + ' <b>' + fechas + '</b> a la bodega <b>' + esc(bod) + '</b>.', 'Se adjunta la documentación correspondiente (' + ['recibo'].concat(g.some(r => r.facturas.length) ? ['factura'] : [], g.some(r => r.empaques.length) ? ['packing list'] : []).join(', ') + ').'],
+        cuerpo: ntTabla([['Fecha programada'], ['Bodega'], ['Departamento'], ['Recibo'], ['Proveedor', 0, 220], ['Factura'], ...(imp || g.some(r => r.cont || r.tam) ? [['Equipo'], ['Tipo']] : []), ['Comprador'], ['Bultos', 1], ['Piezas', 1]],
+          g.map(r => [ntFechaCorta(r.fecha), bod, r.depto.trim(), r.recibo, (r.codigo ? r.codigo + ' · ' : '') + r.nombre, r.factProv + (r.facturas.length ? '' : ' (sin PDF)'), ...(imp || g.some(x => x.cont || x.tam) ? [r.cont || '—', r.tam || '—'] : []), ntNombre(r.ins.comprador), String(r.bultos), mil(r.piezas)]))
+          + ntTotales2([['Departamentos', new Set(g.map(r => r.depto.trim())).size], ['Facturas', new Set(g.map(r => r.factProv)).size], ['Bultos', mil(g.reduce((t, r) => t + r.bultos, 0))], ['Piezas', mil(g.reduce((t, r) => t + r.piezas, 0))]]) }) };
   });
 }
 let _ntPrueba = false, _ntToques = [];   // no se guarda: al abrir la app siempre es producción
@@ -3321,6 +3331,10 @@ async function ntRevisar() {
     for (const x of ntEnvios()) {
       const base = DBX_CONF + '/' + x.json, listo = await existe(base + '.ok'), sp = !listo && !x.sp && await existe(base + '.sp.ok');
       if (!listo && !sp) continue;
+      if (listo) {   // el flujo confirma al enviar; el correo tarda cerca de 1 minuto en llegar
+        if (!x.okT) { store.set('ntEnvios', ntEnvios().map(y => y.json === x.json ? { ...y, sp: true, okT: Date.now() } : y)); continue; }
+        if (Date.now() - x.okT < 60000) continue;
+      }
       store.set('ntEnvios', listo ? ntEnvios().filter(y => y.json !== x.json) : ntEnvios().map(y => y.json === x.json ? { ...y, sp: true } : y));
       if (!listo) { dialog({ tipo: 'ok', titulo: 'Llegó a SharePoint', texto: 'Embarque ' + x.emb + ': ahora se envían los correos.', auto: 3000 }); continue; }
       nt.recibos.forEach(r => { if (r.env && r.env.json === x.json) r.env.estado = 'ok'; }); ntPintar();
@@ -3334,7 +3348,7 @@ function ntNotas() {   // misma tarjeta con 3 puntos de Recibo completado y parc
   ntEnvios().forEach(x => {
     const c = el('div', 'nota'), ic = el('span', 'nota-ico'), tx = el('div', 'nota-tx');
     ic.innerHTML = '<i></i><i></i><i></i>';
-    tx.append(el('b', '', (x.prueba ? 'PRUEBA · ' : '') + 'Embarque ' + x.emb), el('span', '', (x.sp ? 'En SharePoint ✓ · enviando correo' : 'Enviando a SharePoint') + ' · ' + haceCuanto(x.ts)), el('small', '', x.n + (x.n === 1 ? ' recibo' : ' recibos') + (Date.now() - x.ts > 600000 ? ' · tarda: revisa el flujo' : '')));
+    tx.append(el('b', '', (x.prueba ? 'PRUEBA · ' : '') + 'Embarque ' + x.emb), el('span', '', (x.okT ? 'Correo enviado por el flujo · esperando que llegue' : x.sp ? 'En SharePoint ✓ · enviando correo' : 'Enviando a SharePoint') + ' · ' + haceCuanto(x.ts)), el('small', '', x.n + (x.n === 1 ? ' recibo' : ' recibos') + (Date.now() - x.ts > 600000 ? ' · tarda: revisa el flujo' : '')));
     c.append(ic, tx); box.appendChild(c);
   });
 }
