@@ -502,7 +502,7 @@ input[type=date]:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 .25
   <div class="rail-t">Recibos</div>
   <button type="button" class="ri on" data-v="completado" title="Recibo completado" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3z"/><path d="M9 8h6M9 12h6"/></svg><span class="rl">Recibo completado</span></button>
   <button type="button" class="ri" data-v="parciales" id="navParc" title="Recibos parciales" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></svg><span class="rl">Recibos parciales</span><span class="badge" id="nParc">0</span></button>
-  <button type="button" class="ri" data-v="notif" id="navNotif" title="Notificación de recibo" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg><span class="rl">Notificación</span><span class="tag">Pronto</span></button>
+  <button type="button" class="ri" data-v="notif" id="navNotif" title="Notificación de recibo" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg><span class="rl">Notificación</span></button>
   <div class="rail-sep"></div>
   <div class="rail-t">Consultas</div>
   <button type="button" class="ri" data-a="hist" title="Historial de recibos"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span class="rl">Historial</span></button>
@@ -617,7 +617,7 @@ input[type=date]:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 .25
   <summary>Listas y ajustes</summary>
   <div class="card">
     <dl class="kv" id="kv"></dl>
-    <label id="cfgNotif" hidden style="display:block;margin-bottom:14px"><input type="checkbox" id="cfgPronto"> Mostrar «Pronto» junto a Notificación (se cambia con tu PIN, en todos los equipos)</label>
+    
     <label class="f"><span>Actualizar listas desde Recibo_Control.xlsx (hojas «datos» y «Hoja2»)</span><input type="file" id="xlsx" accept=".xlsx,.xlsm"></label>
     <p class="msg" id="listMsg" role="status" aria-live="polite"></p>
     <div class="actions" style="margin-top:6px">
@@ -689,7 +689,8 @@ input[type=date]:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 .25
   <label class="pw-f"><span>Tipo de mercancía (se marca solo)</span><select id="ntTipo"><option value="zl">Zona libre</option><option value="imp">Importación</option></select></label>
 <div id="ntPegaBox"><p class="hint">En el Excel de importación selecciona las filas completas, desde la columna A, cópialas y pégalas aquí.</p><textarea id="ntPega" rows="4" style="width:100%;box-sizing:border-box" placeholder="Pega aquí (Ctrl+V)"></textarea></div>
 <label class="drop" id="ntDrop"><input type="file" id="ntIn" multiple accept=".pdf,.xlsx,.xls,.csv,application/pdf"><span class="drop-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 15v3a2 2 0 002 2h12a2 2 0 002-2v-3"/></svg></span><strong>Toca aquí o arrastra los archivos del embarque</strong><span>Puedes subirlos todos juntos o por partes</span></label>
-  <label class="pw-f"><span>Lista de empaque (opcional, PDF o Excel)</span><input type="file" id="ntEmp" accept=".pdf,.xlsx,.xls,.csv" multiple></label>
+  <div class="checks"><label><input type="checkbox" id="ntPL"> Packing list</label></div>
+  <label class="pw-f" id="ntPLBox" style="display:none"><span>Adjuntar packing list (PDF, Excel, CSV o imagen)</span><input type="file" id="ntEmp" accept=".pdf,.xlsx,.xls,.csv,image/*" multiple></label>
 <datalist id="ntCamiones"><option value="Camiones de Sababa"><option value="Camiones CIF Express"></datalist>
 <label class="pw-f" style="display:none"><span>Captura del embarque (pégala con Ctrl+V o súbela)</span><input type="file" id="ntCap" accept="image/*"></label>
 <p class="hint" id="ntCapMsg"></p>
@@ -2253,7 +2254,7 @@ async function cargarNube() {
     if (!r.ok) throw new Error('nube ' + r.status);
     nubeRows = await r.json(); nubeError = false;
     const o = await fetch(SB_URL + '/rest/v1/recibos_ocultos?select=archivo&limit=5000', { headers: sbH() }).catch(() => null);
-    if (o && o.ok) { store.set('ocultos', (await o.json()).map(x => x.archivo)); pintarPronto(); }
+    if (o && o.ok) { store.set('ocultos', (await o.json()).map(x => x.archivo)); }
   } catch (e) { nubeError = true; }
   pintarRecientes();
 }
@@ -2989,30 +2990,9 @@ document.querySelector('.ri[data-a="hist"]').onclick = () => { irVista('completa
 document.querySelector('.ri[data-a="aj"]').onclick = () => { irVista('completado'); cerrarDrawer(); const d = $('#settings'); d.open = true; setTimeout(() => d.scrollIntoView({ behavior: 'smooth', block: 'start' }), 30); };
 $('#nuevoBtn').addEventListener('click', () => irVista('completado'), true);
 $('#histBtn').addEventListener('click', () => irVista('completado'), true);
-// «Pronto» se guarda como marca compartida junto a los recibos ocultos; manda la más reciente
-function hayPronto() {
-  const m = (store.get('ocultos', []) || []).map(x => /^AJUSTE:notif-(si|no):(\d+)$/.exec(x)).filter(Boolean).sort((a, b) => b[2] - a[2])[0];
-  return !m || m[1] === 'si';
-}
-function pintarPronto() {
-  const v = hayPronto(); $('#navNotif .tag').hidden = !v; $('#cfgPronto').checked = v;
-  $('#cfgNotif').hidden = (usuario() || {}).nombre !== 'Paul Rovira';
-}
-$('#cfgPronto').onchange = async e => {
-  const marca = 'AJUSTE:notif-' + (e.target.checked ? 'si' : 'no') + ':' + Date.now();
-  try {
-    const pin = await pedirPin('Cambiar la etiqueta «Pronto»', 'Escribe tu PIN de administrador. Cambia en todos los equipos.', false);
-    if (pin) {
-      const v = await pinRpc('recibos_ocultar', { p_admin_pin: pin, p_archivos: [marca] });
-      if (v !== 'ok') dialog({ tipo: 'err', titulo: 'No se guardó', texto: v === 'mal' ? 'PIN incorrecto.' : v === 'bloqueado' ? PIN_BLOQ : 'Primero crea tu PIN.' });
-      else { store.set('ocultos', [...store.get('ocultos', []), marca]); toast('Guardado'); }
-    }
-  } catch (x) { dialog({ tipo: 'err', titulo: 'No se guardó', texto: x.message }); }
-  pintarPronto();
-};
 function parcMostrar() {
   const ver = parcVisible(), u = usuario();
-  $('#navParc').hidden = !ver; $('#navNotif').hidden = !ver; pintarPronto();
+  $('#navParc').hidden = !ver; $('#navNotif').hidden = !ver;
   $('#railUser').textContent = u && u.nombre ? u.nombre + (u && u.nombre === 'Paul Rovira' ? ' · administrador' : '') : '';
   if (!ver) { if (vistaActual !== 'completado') irVista('completado', false); if (!$('#pwBack').hidden) pwCerrar(); }
 }
@@ -3044,7 +3024,10 @@ function exportarCSV() {
 
 /* ================= Inicio ================= */
 fillDeptos(); renderKv(); pintarRecientes(); refresh(); pintarDbx(); irPaso(0); pintarCola(); pintarUsuario(); cargarNube(); sincronizarNube(); srvPing(); if (!sesionValida()) iniciarAuto();
-const ntNum = v => Number(String(v).replace(/,/g, '')) || 0;
+const ntNum = v => { let t = String(v).trim(); t = /,\d{1,2}$/.test(t) ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, ''); return Number(t) || 0; };
+// números de factura comparables: «YWZ260280/TOYS» y «INVOICE-YWZ260280(USD)» comparten YWZ260280
+const ntNums = x => String(x || '').toUpperCase().split(/[^A-Z0-9-]+/).map(t => t.replace(/-/g, '')).filter(t => t.length >= 4 && /\d/.test(t));
+const ntMisma = (a, b) => ntNums(a).some(x => ntNums(b).some(y => x.includes(y) || y.includes(x)));
 function ntParseRecibo(all, pos = []) {
   const rec = (all.match(/Recibo No\.\s*(\d+)/) || [])[1], gt = all.match(/Gran Total:\s*([\d,]+)\s+([\d,]+)/), fa = all.match(/Informaci[óo]n de la Factura\s+(\d{5,8})\s+(\S+)/);
   if (!rec || !fa) return null;
@@ -3152,12 +3135,14 @@ function ntCrearProv(td, nombre) {
 }
 const ntEsEmpaque = n => /pack(ing)?[\s_-]*list|lista[\s_-]*de[\s_-]*empaque|paqui?l|^PL[\s_-]/i.test(n);
 const ntDoc = (file, tipo, texto = '') => { nt.docs = nt.docs.filter(d => d.file.name !== file.name).concat([{ file, tipo, clave: ntClave(file.name + ' ' + texto) }]); };
+const ntPLver = () => { $('#ntPLBox').style.display = $('#ntPL').checked ? '' : 'none'; };
+$('#ntPL').onchange = () => { if (!$('#ntPL').checked) nt.docs = nt.docs.filter(d => d.tipo !== 'empaque'); ntPLver(); ntPintar(); };
 $('#ntEmp').onchange = e => { [...e.target.files].forEach(f => ntDoc(f, 'empaque')); e.target.value = ''; ntPintar(); };
 async function ntAgregar(files) {
   const msg = $('#ntMsg'); msg.className = 'msg busy'; msg.textContent = 'Leyendo archivos…'; const raros = [];
   for (const f of files) {
     try {
-      if (/\.(xlsx?|csv)$/i.test(f.name)) { const i = ntEsEmpaque(f.name) ? [] : await ntLeerInstr(f); if (i.length) { nt.instr = i; $('#ntTipo').value = 'zl'; $('#ntPega').value = ''; } else ntDoc(f, 'empaque'); continue; }
+      if (/\.(xlsx?|csv)$/i.test(f.name)) { const imp = $('#ntTipo').value === 'imp' && !ntEsEmpaque(f.name), i = imp || ntEsEmpaque(f.name) ? [] : await ntLeerInstr(f); if (i.length) { nt.instr = i; $('#ntTipo').value = 'zl'; $('#ntPega').value = ''; } else ntDoc(f, imp ? 'factura' : 'empaque'); continue; }
       if (!/\.pdf$/i.test(f.name)) { raros.push(f.name); continue; }
       const pos = await ntLeerPdf(f), todo = pos.map(c => c.s).join(' ').replace(/\s+/g, ' '), rep = ntParseReporte(ntLineas(pos)), rc = rep ? null : ntParseRecibo(todo, pos);
       if (rep) { nt.rep = rep.facturas; nt.emb = rep.emb; }
@@ -3170,26 +3155,41 @@ async function ntAgregar(files) {
 }
 function ntPintar() {
   const box = $('#ntRes'); box.textContent = ''; $('#ntLimpiar').hidden = !(nt.recibos.length || nt.instr.length || nt.rep.length || nt.docs.length);
-  if (!$('#ntLimpiar').hidden && !$('#ntLimpiar').onclick) $('#ntLimpiar').onclick = () => { $('#ntPega').value = ''; ['#ntVia', '#ntDoc', '#ntPuerto'].forEach(q => { $(q).value = ''; }); $('#ntCapMsg').textContent = ''; Object.assign(nt, { via: '', doc: '', puerto: '', capFecha: '', tram: '', tramOtro: '', recibos: [], instr: [], rep: [], docs: [], emb: '' }); ntPintar(); };
+  if (!$('#ntLimpiar').hidden && !$('#ntLimpiar').onclick) $('#ntLimpiar').onclick = () => { $('#ntPega').value = ''; $('#ntPL').checked = false; nt.man = {}; ntPLver(); ['#ntVia', '#ntDoc', '#ntPuerto'].forEach(q => { $(q).value = ''; }); $('#ntCapMsg').textContent = ''; Object.assign(nt, { via: '', doc: '', puerto: '', capFecha: '', tram: '', tramOtro: '', recibos: [], instr: [], rep: [], docs: [], emb: '' }); ntPintar(); };
   const rep = new Map(nt.rep.map(r => [r.interna, r])), toks = x => String(x).toUpperCase().split(/[\/\s]+/).filter(Boolean);
-  nt.recibos.forEach(r => { r.ins = nt.instr.find(i => toks(i.fact).includes(String(r.factProv).toUpperCase())); const x = rep.get(r.interna) || nt.rep.find(y => ntClave(y.prov) === ntClave(r.factProv)) || {}, xl = r.ins ? r.ins.monto : 0;
-    r.nombre = x.nombre || (r.ins && r.ins.imp ? r.ins.prov : ''); r.codigo = ntCodigo(r.nombre); r.montoRep = x.monto || 0; r.monto = r.montoMan != null ? r.montoMan : r.ins && r.ins.imp ? xl : xl && r.montoRep < xl ? xl : r.montoRep || xl;
-    const suyo = d => d.clave.includes(ntClave(r.factProv)); r.facturas = nt.docs.filter(d => d.tipo !== 'empaque' && suyo(d)).map(d => d.file); r.empaques = nt.docs.filter(d => d.tipo === 'empaque' && (nt.recibos.length === 1 || suyo(d))).map(d => d.file); r.cont = r.contMan != null ? r.contMan : (r.ins && r.ins.cont) || ''; r.fecha = r.fechaMan != null ? r.fechaMan : nt.capFecha || (r.ins && r.ins.fecha) || ''; if (r.depto == null) r.depto = r.ins ? ntMapDepto(r.ins.depto) : ''; if (r.ins && r.ins.imp) r.ins.comprador = 'Compras ' + (r.depto || r.ins.depto); });
+  const uno = nt.recibos.length === 1;
+  const usadas = new Set(), man = nt.man || (nt.man = {});
+  nt.instr.forEach((i, n) => { i.k = n + '|' + i.fact; const m = man[i.k]; i.nums = m ? m.nums.slice(0, m.n).filter(Boolean) : []; i.n = m ? m.n : 0;
+    const y = nt.rep.find(z => ntClave(z.prov) === ntClave(i.fact) || ntMisma(z.prov, i.fact)); i.razon = y ? y.nombre : i.prov; });
+  nt.recibos.forEach(r => { r.ins = nt.instr.find(i => i.nums.includes(String(r.recibo))); });
+  nt.recibos.filter(r => !r.ins).forEach(r => { const libre = i => !i.n || i.nums.length < i.n && i.n > nt.recibos.filter(o => o.ins === i).length;
+    const c = nt.instr.filter(i => libre(i) && (toks(i.fact).includes(String(r.factProv).toUpperCase()) || ntMisma(i.fact, r.factProv)));
+    r.ins = c.find(i => !usadas.has(i) && i.cant === r.bultos) || c.find(i => !usadas.has(i)) || c[0];
+    if (!r.ins && uno && nt.instr.length === 1 && libre(nt.instr[0])) r.ins = nt.instr[0];
+    if (r.ins) usadas.add(r.ins); });
+  nt.recibos.forEach(r => { const x = rep.get(r.interna) || nt.rep.find(y => ntClave(y.prov) === ntClave(r.factProv) || r.ins && ntMisma(y.prov, r.ins.fact)) || {}, xl = r.ins ? r.ins.monto : 0;
+    r.nombre = x.nombre || (r.ins && r.ins.imp ? r.ins.razon : ''); r.codigo = ntCodigo(r.nombre); r.montoRep = x.monto || 0; const primero = r.ins && nt.recibos.find(o => o.ins === r.ins) === r; r.monto = r.montoMan != null ? r.montoMan : r.ins && r.ins.imp ? (primero ? xl : 0) : xl && r.montoRep < xl ? xl : r.montoRep || xl;
+    const suyo = d => d.rec ? d.rec === r.recibo : uno || d.clave.includes(ntClave(r.factProv)) || ntNums((r.ins && r.ins.fact) || r.factProv).concat(ntNums(r.factProv)).some(n => d.clave.includes(n)); r.facturas = nt.docs.filter(d => d.tipo !== 'empaque' && suyo(d)).map(d => d.file); r.empaques = nt.docs.filter(d => d.tipo === 'empaque' && suyo(d)).map(d => d.file); r.cont = r.contMan != null ? r.contMan : (r.ins && r.ins.cont) || ''; r.fecha = r.fechaMan != null ? r.fechaMan : nt.capFecha || (r.ins && r.ins.fecha) || ''; if (r.depto == null) r.depto = r.ins ? ntMapDepto(r.ins.depto) : ''; if (r.ins && r.ins.imp) r.ins.comprador = 'Compras ' + (r.depto || r.ins.depto); });
   const chips = el('div', 'nt-chips'), chip = (t, ok) => chips.append(el('span', 'st ' + (ok ? 'ok' : 'wip'), t));
-  chip(nt.instr.length ? 'Instructivo ✓ · ' + nt.instr.length + (nt.instr.length === 1 ? ' línea' : ' líneas') : ($('#ntTipo').value === 'imp' ? 'Falta pegar las filas' : 'Falta el instructivo (Excel)'), nt.instr.length);
+  chip(nt.instr.length ? ($('#ntTipo').value === 'imp' ? 'Filas pegadas ✓ · ' : 'Instructivo ✓ · ') + nt.instr.length + (nt.instr.length === 1 ? ' línea' : ' líneas') : ($('#ntTipo').value === 'imp' ? 'Falta pegar las filas' : 'Falta el instructivo (Excel)'), nt.instr.length);
   chip(nt.rep.length ? 'Reporte ✓ · embarque ' + nt.emb + ' · ' + nt.rep.length + ' facturas' : 'Falta el reporte de facturas (nombres de proveedor)', nt.rep.length);
   chip(nt.recibos.length + (nt.recibos.length === 1 ? ' recibo' : ' recibos'), nt.recibos.length);
   const adjF = [...new Set(nt.recibos.flatMap(r => r.facturas.map(f => f.name)))];
-  chip(adjF.length ? 'Factura ✓ · ' + (adjF.length === 1 ? adjF[0] : adjF.length + ' archivos') : 'Falta la factura (PDF)', adjF.length); const nEmp = new Set(nt.recibos.flatMap(r => r.empaques)).size; if (nEmp) chip('Lista de empaque ✓', 1); box.append(chips);
+  chip(adjF.length ? 'Factura ✓ · ' + (adjF.length === 1 ? adjF[0] : adjF.length + ' archivos') : 'Falta la factura (PDF)', adjF.length); const nEmp = new Set(nt.recibos.flatMap(r => r.empaques)).size; if (nt.docs.some(d => d.tipo === 'empaque')) { $('#ntPL').checked = true; ntPLver(); }
+  if (nEmp) chip('Packing list ✓', 1); else if ($('#ntPL').checked) chip('Falta el packing list', 0); box.append(chips);
   const sueltos = nt.docs.filter(d => !nt.recibos.some(r => r.facturas.includes(d.file) || r.empaques.includes(d.file)));
-  if (sueltos.length) box.append(el('p', 'hint', 'Sin recibo que coincida (no se enviarán): ' + sueltos.map(d => d.file.name).join(', ')));
+  sueltos.forEach(d => { const l = el('label', 'pw-f'), sel = el('select'); sel.append(Object.assign(el('option', '', 'No enviar (elige su recibo)'), { value: '' }));
+    nt.recibos.forEach(r => sel.append(Object.assign(el('option', '', r.recibo + ' · ' + r.factProv), { value: r.recibo })));
+    sel.onchange = () => { d.rec = sel.value; ntPintar(); }; l.append(el('span', '', 'Sin recibo: ' + d.file.name), sel); box.append(l); });
   if (!nt.recibos.length && !nt.instr.length) return;
+  ntPorLinea(box);
   const totI = nt.instr.reduce((t, i) => t + i.cant, 0), recB = nt.recibos.reduce((t, r) => t + r.bultos, 0);
   if (totI) { const pct = Math.min(100, recB / totI * 100), c = el('div', 'av'), bar = el('div', 'av-bar'), b = el('i'); b.style.width = pct + '%'; bar.append(b);
     c.append(el('b', '', 'Avance del embarque'), bar, el('small', '', mil(recB) + ' de ' + mil(totI) + ' bultos recibidos — ' + String(pct.toFixed(1)).replace(/\.0$/, '') + '%')); box.append(c); }
-  const filas = nt.recibos.map(r => { const ok = r.ins && (!r.ins.cant || r.ins.cant === r.bultos);
+  const filas = nt.recibos.map(r => { const ok = r.ins && (!r.ins.cant || r.ins.cant === nt.recibos.filter(o => o.ins === r.ins).reduce((t, o) => t + o.bultos, 0));
     return [r.fecha, r.recibo, r.nombre ? (r.codigo ? r.codigo + ' · ' : '') + r.nombre : '—', r.factProv + (r.facturas.length ? ' 📎' : ' (sin PDF)'), r.depto, r.ins ? r.ins.comprador : '—', r.bultos, mil(r.piezas), ntMonto(r.monto), ntEstado(r, ok), r]; });
-  nt.instr.filter(i => !nt.recibos.some(r => r.ins === i)).forEach(i => filas.push([ntFechaTxt(i.fecha), '—', i.prov, i.fact, i.depto, i.comprador, '— / ' + i.cant, '—', ntMonto(i.monto), 'Falta el recibo', null]));
+  nt.instr.forEach(i => { const hay = nt.recibos.filter(r => r.ins === i), faltan = i.nums.filter(n => !hay.some(r => String(r.recibo) === n));
+    for (let n = hay.length; n < Math.max(i.n, 1); n++) filas.push([ntFechaTxt(i.fecha), faltan.shift() || '—', i.razon, i.fact, i.depto, i.comprador, '— / ' + i.cant, '—', n ? '—' : ntMonto(i.monto), 'Falta el recibo', null]); });
   const w = el('div', 'tabla'), t = el('table', 'tbl sm'), th = el('thead'), r0 = el('tr'), dl = el('datalist'); dl.id = 'ntDeps'; LISTAS.departamentos.forEach(d => dl.append(Object.assign(el('option'), { value: d.trim() })));
   ['Fecha programada', 'Recibo', 'Proveedor', 'Factura', 'Departamento', 'Comprador', 'Bultos', 'Piezas', 'Monto', 'Estado'].forEach(h => r0.append(el('th', '', h))); th.append(r0); t.append(th);
   const tb = el('tbody'); filas.forEach(f => { const tr = el('tr'), r = f[10]; f.slice(0, 10).forEach((v, i) => { const td = el('td', i === 9 ? (/✓/.test(v) ? 'ok' : 'warn') : '');
@@ -3205,6 +3205,21 @@ function ntPintar() {
     tr.insertBefore(tc, tr.children[4]); tb.append(tr); });
   r0.insertBefore(el('th', '', 'Contenedor'), r0.children[4]);
   t.append(tb); w.append(t); box.append(w, dl); ntAcciones(box);
+}
+function ntPorLinea(box) {
+  if (!nt.instr.length || $('#ntTipo').value !== 'imp') return;
+  const c = el('div', 'av'); c.append(el('b', '', 'Recibos por línea'));
+  nt.instr.forEach(i => {
+    const hay = nt.recibos.filter(r => r.ins === i).map(r => String(r.recibo)), m = nt.man[i.k], n = m ? m.n : Math.max(1, hay.length);
+    const vals = Array.from({ length: n }, (_, j) => m ? m.nums[j] || '' : hay[j] || '');
+    const guardar = () => nt.man[i.k] || (nt.man[i.k] = { n, nums: vals.slice() });
+    const l = el('label', 'pw-f'), q = el('input'); q.type = 'number'; q.min = 1; q.max = 10; q.value = n;
+    q.onchange = () => { guardar().n = Math.min(10, Math.max(1, parseInt(q.value, 10) || 1)); ntPintar(); };
+    l.append(el('span', '', i.razon + ' · ' + i.fact + ' · $' + ntMonto(i.monto) + ' — cantidad de recibos'), q); c.append(l);
+    vals.forEach((v, j) => { const x = el('input'); x.type = 'text'; x.inputMode = 'numeric'; x.value = v; x.placeholder = 'Número del recibo ' + (j + 1);
+      x.onchange = () => { guardar().nums[j] = x.value.trim(); ntPintar(); }; c.append(x); });
+  });
+  box.append(c);
 }
 const ntMonto = v => v ? v.toLocaleString('en-US', { minimumFractionDigits: 2 }) : '—';
 const ntPal = x => norm(x).split(/[^A-Z0-9]+/).filter(Boolean);
@@ -3252,7 +3267,7 @@ function ntCorreos(lista, para, quien) {
     const saludo = !quien ? '¡Atención, Equipo de Bodega ' + esc(bod) + '!' : d.comp ? 'Estimado comprador, <a href="mailto:{{CORREO}}" style="color:#0f6cbd;text-decoration:none;font-weight:600;">@' + esc(ntNombre(quien)) + '</a>' : 'Estimados asistentes de ' + esc(ntNombre(quien)) + ':';
     return { para, deptos, comp: d.comp, asis: d.asis, adjuntos: [...new Set(g.flatMap(r => r.adj.map(a => a.nombre)))],
       asunto: '** DOCUMENTACIÓN DE CARGA ' + (repro ? 'REPROGRAMADA' : 'PROGRAMADA') + (nt.emb ? ' | EMBARQUE #' + nt.emb : '') + ' | ' + mil(g.reduce((t, r) => t + r.bultos, 0)) + ' CARTONES | ' + (imp ? 'IMPORTACIÓN' : 'ZONA LIBRE') + ' | BODEGA ' + bod + parte + ' **',
-      html: htmlCorreo({ titulo: tit, saludo, ancho: 960, parrafos: ['Tramitador: <b>' + esc(ntTram()) + '</b>', 'La carga ' + (repro ? 'fue reprogramada y ahora estima llegar' : 'programada estima llegar') + ' el <b>' + fechas + '</b> a la bodega <b>' + esc(bod) + '</b>.', 'Se adjuntan los recibos y facturas de esta carga.'],
+      html: htmlCorreo({ titulo: tit, saludo, ancho: 960, parrafos: ['Tramitador: <b>' + esc(ntTram()) + '</b>', 'La carga ' + (repro ? 'fue reprogramada y ahora estima llegar' : 'programada estima llegar') + ' el <b>' + fechas + '</b> a la bodega <b>' + esc(bod) + '</b>.', 'Se adjuntan los recibos y facturas' + (g.some(r => r.empaques.length) ? ' y el packing list' : '') + ' de esta carga.'],
         cuerpo: tablaHtml([['Fecha programada'], ['Bodega'], ['Departamento'], ['Recibo'], ['Proveedor', 0, 220], ['Factura'], ...(imp || g.some(r => r.cont || r.tam) ? [['Contenedor / camión'], ['Tipo']] : []), ['Comprador'], ['Bultos', 1], ['Piezas', 1]],
           g.map(r => [ntFechaLarga(r.fecha), bod, r.depto.trim(), r.recibo, (r.codigo ? r.codigo + ' · ' : '') + r.nombre, r.factProv + (r.facturas.length ? '' : ' (sin PDF)'), ...(imp || g.some(x => x.cont || x.tam) ? [r.cont || '—', r.tam || '—'] : []), ntNombre(r.ins.comprador), String(r.bultos), mil(r.piezas)]))
           + '<p style="margin:16px 0 0 0;font-size:15px;line-height:1.7;">' + [['Departamentos', new Set(g.map(r => r.depto.trim())).size], ['Facturas', new Set(g.map(r => r.factProv)).size], ['Bultos', mil(g.reduce((t, r) => t + r.bultos, 0))], ['Piezas', mil(g.reduce((t, r) => t + r.piezas, 0))]].map(([t, n]) => 'Total de ' + t.toLowerCase() + ': <b>' + n + '</b>').join('<br>') + '</p>' }) };
@@ -3280,7 +3295,7 @@ async function ntEnviar(pend) {
   const sinComp = pend.filter(r => !(r.ins && r.ins.comprador));
   if (sinComp.length) return dialog({ tipo: 'warn', titulo: 'Falta el comprador', texto: 'Recibos sin comprador en el Excel: ' + sinComp.map(r => r.recibo).join(', ') + '. Corrige el instructivo y súbelo otra vez.' });
   const usados = new Map();
-  pend.forEach(r => { r.adj = [[r.file, 'RECIBO ' + r.recibo + ' ' + r.nombre]].concat(r.facturas.map((f, i) => [f, 'FACTURA ' + r.factProv + ' ' + r.recibo + (i ? ' ' + (i + 1) : '')]), r.empaques.map((f, i) => [f, 'LISTA DE EMPAQUE ' + r.factProv + ' ' + r.recibo + (i ? ' ' + (i + 1) : '')]))
+  pend.forEach(r => { r.adj = [[r.file, 'RECIBO ' + r.recibo + ' ' + r.nombre]].concat(r.facturas.map((f, i) => [f, 'FACTURA ' + r.factProv + ' ' + r.recibo + (i ? ' ' + (i + 1) : '')]), r.empaques.map((f, i) => [f, 'PACKING LIST ' + r.factProv + ' ' + r.recibo + (i ? ' ' + (i + 1) : '')]))
     .map(([file, n]) => { if (!usados.has(file)) usados.set(file, nombreSeguro(n) + (file.name.match(/\.\w+$/) || ['.pdf'])[0].toLowerCase()); return { file, nombre: usados.get(file) }; }); });
   const orden = [...pend].sort((a, b) => a.depto.localeCompare(b.depto, 'es') || a.recibo.localeCompare(b.recibo));
   const comps = new Map(); orden.forEach(r => { const k = norm(ntNombre(r.ins.comprador)).trim(); if (!comps.has(k)) comps.set(k, []); comps.get(k).push(r); });
