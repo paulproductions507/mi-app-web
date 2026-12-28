@@ -474,9 +474,16 @@ input[type=date]:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 .25
 .nt-cont input,.nt-cont select,#ntRes td input[type=date]{min-width:9.5rem}
 .nt-cont select{margin-top:6px}
 #ntPega{border:1px solid var(--line);border-radius:.8rem;padding:10px 12px}#ntEq{border:1px solid var(--line);border-radius:.6rem;padding:8px 12px}label.pw-f:has(#ntEq){margin:18px 0 14px;gap:12px}
-.nt-h{border:1px solid var(--line);border-radius:.8rem;padding:8px 14px;margin:0 0 8px}
-.nt-h summary{cursor:pointer;display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px}.nt-h .nt-h-t{display:grid;gap:2px;flex:1 1 420px;min-width:0;line-height:1.35}.nt-h .nt-h-b{display:flex;gap:28px;margin-left:auto}.nt-h .nt-h-b>div{min-width:150px;display:grid;gap:2px;line-height:1.35}.nt-h .nt-h-b b{white-space:nowrap;font-size:.86rem}.nt-h .nt-h-b .av-bar{height:6px;margin:.4em 0}
-.nt-h summary span,.nt-h summary small{color:var(--muted);font-size:.84rem}
+.nt-lista{border:1px solid var(--line);border-radius:.8rem;overflow:auto}
+.nt-fila,.nt-h summary{display:grid;grid-template-columns:10px 84px minmax(108px,1fr) minmax(108px,1fr) 56px 50px 58px 82px 98px 120px 120px;gap:10px;align-items:center;min-width:1020px;padding:8px 12px}
+.nt-fila{background:var(--accent-soft);font-size:.72rem;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+.nt-h{border-top:1px solid var(--line)}
+.nt-h summary{font-weight:400;font-size:.9rem;line-height:1.35;color:var(--text)}
+.nt-h summary small{display:block;color:var(--muted);font-size:.78rem}
+.nt-h summary b{font-weight:700}
+.nt-h summary .st{justify-self:start;white-space:nowrap}
+.nt-h .av-bar{height:14px;border-radius:4px;margin:0 0 3px}.nt-h .av-bar i{border-radius:0}
+.nt-h>.tabla{padding:0 12px 10px}
 .nt-dlg{border:1px solid var(--line);border-radius:1rem;background:var(--modal);color:inherit;width:min(420px,92vw);padding:20px}
 .nt-dlg>*{display:block;margin:0 0 12px}.nt-dlg>label.nt-nombre{display:grid}.nt-dlg button{width:100%}
 .nt-dlg::backdrop{background:rgba(0,0,0,.45)}
@@ -3443,13 +3450,16 @@ function ntHPintar() {
   box.append(el('h2', '', 'Historial de notificaciones'), barra); if (ntHError) box.append(el('p', 'warn', ntHError));
   if (!datos.length) box.append(el('p', 'hint', 'Todavía no hay envíos guardados.'));
   ntHBorrados(box);
+  const lista = el('div', 'nt-lista'), enc = el('div', 'nt-fila');
+  ['', 'Fecha', 'Embarque', 'Tramitador', 'Dep / Fac', 'Bultos', 'Piezas', 'Monto', 'Estado', 'Recibos', 'Avance piezas'].forEach(t => enc.append(el('span', '', t)));
+  lista.append(enc); if (datos.length) box.append(lista);
   datos.forEach(x => {
     const d = el('details', 'nt-h'), s = el('summary'); d.open = ntHAbiertos.has(x.id); d.ontoggle = () => { ntHAbiertos[d.open ? 'add' : 'delete'](x.id); };
-    const tx = el('div', 'nt-h-t'), bs = el('div', 'nt-h-b');
-    tx.append(el('b', '', ntFechaTxt(x.lineas[0].fecha) + ' · Embarque ' + x.emb + ' · ' + x.tipo + (x.via ? ' ' + x.via : '') + ' · ' + ntBod(x.bodega) + (x.tramitador ? ' · ' + x.tramitador : '')),
-      el('span', '', x.deptos + ' deptos · ' + x.facturas + ' facturas · ' + mil(x.bultos) + ' bultos · ' + mil(x.piezas) + ' piezas · $' + ntMonto(x.monto) + ' · Completos: ' + x.completos + ' · Parciales: ' + x.parciales + ' · Pendientes: ' + x.sin));
-    [['Recibos ' + x.oks + ' de ' + x.ls.length, x.pr], ['Piezas', x.pp]].forEach(([t, p]) => { const b = el('div', 'av-bar'), i = el('i'); i.style.width = p + '%'; b.append(i); const g = el('div'); g.append(el('b', '', t + ' · ' + Math.floor(p) + '%'), b); bs.append(g); });
-    s.append(tx, bs);
+    const celda = (a, b, fuerte) => { const c = el('div'); c.append(el(fuerte ? 'b' : 'span', '', a)); if (b) c.append(el('small', '', b)); return c; };
+    s.append(celda(ntFechaTxt(x.lineas[0].fecha)), celda(x.emb, x.tipo + (x.via ? ' ' + x.via : ''), true), celda(x.tramitador || '—', ntBod(x.bodega)),
+      celda(x.deptos + ' / ' + x.facturas), celda(mil(x.bultos)), celda(mil(x.piezas)), celda('$' + ntMonto(x.monto)));
+    const es = el('div'), listo = !x.sin && !x.parciales; es.append(el('span', 'st ' + (listo ? 'ok' : 'wip'), listo ? 'Completo ✓' : x.sin ? 'Pendientes ' + x.sin : 'Parciales ' + x.parciales), el('small', '', x.completos + ' comp · ' + x.parciales + ' parc')); s.append(es);
+    [[x.oks + ' de ' + x.ls.length, x.pr], ['', x.pp]].forEach(([t, p]) => { const g = el('div'), b = el('div', 'av-bar'), i = el('i'); i.style.width = p + '%'; b.append(i); g.append(b, el('small', '', (t ? t + ' · ' : '') + Math.floor(p) + '%')); s.append(g); });
     const w = el('div', 'tabla'), t = el('table', 'tbl sm'), h = el('tr');
     ['Completado', 'Tipo de trabajo', 'Recibo', 'Proveedor', 'Departamento', 'Factura', 'Comprador', 'Bultos', 'Piezas', 'Monto', x.tipo === 'Zona libre' ? 'Camiones' : 'Contenedor / furgón'].forEach(n => h.append(el('th', '', n))); t.append(h);
     x.ls.forEach(l => { const tr = el('tr'), c = el('input'), td = el('td'); c.type = 'checkbox'; c.checked = l.ok;
@@ -3463,7 +3473,7 @@ function ntHPintar() {
         const o = ntHLista().find(y => y.id === x.id); o.borrado = true; ntHPut(o); ntHPintar(); ntHSync(); };
       d.append(del);
     }
-    box.append(d);
+    lista.append(d);
   });
 }
 function ntHBorrados(box) {
