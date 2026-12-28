@@ -473,8 +473,8 @@ input[type=date]:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 .25
 .nt-nombre{display:grid;gap:5px}
 .nt-cont input,.nt-cont select,#ntRes td input[type=date]{min-width:9.5rem}
 .nt-cont select{margin-top:6px}
-.nt-h{border:1px solid var(--line);border-radius:.8rem;padding:10px 14px;margin:0 0 10px}
-.nt-h summary{cursor:pointer;display:grid;gap:4px}
+.nt-h{border:1px solid var(--line);border-radius:.8rem;padding:8px 14px;margin:0 0 8px}
+.nt-h summary{cursor:pointer;display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px}.nt-h .nt-h-t{display:grid;gap:2px;flex:1 1 320px;min-width:0}.nt-h .nt-h-b{display:grid;gap:8px;flex:0 1 240px;min-width:180px;margin-left:auto}.nt-h .nt-h-b .av-bar{height:6px;margin-top:3px}.nt-h .nt-h-b small{display:block}
 .nt-h summary span,.nt-h summary small{color:var(--muted);font-size:.84rem}
 .nt-dlg{border:1px solid var(--line);border-radius:1rem;background:var(--modal);color:inherit;width:min(420px,92vw);padding:20px}
 .nt-dlg>*{display:block;margin:0 0 12px}.nt-dlg>label.nt-nombre{display:grid}.nt-dlg button{width:100%}
@@ -3147,7 +3147,7 @@ async function ntAgregar(files) {
       if (!/\.pdf$/i.test(f.name)) { raros.push(f.name); continue; }
       const pos = await ntLeerPdf(f), todo = pos.map(c => c.s).join(' ').replace(/\s+/g, ' '), rep = ntParseReporte(ntLineas(pos)), rc = rep ? null : ntParseRecibo(todo, pos);
       if (rep) { nt.rep = rep.facturas; nt.emb = rep.emb; }
-      else if (rc) { rc.file = f; const i = nt.recibos.findIndex(x => x.recibo === rc.recibo); if (i >= 0) Object.assign(rc, { depto: nt.recibos[i].depto, fechaMan: nt.recibos[i].fechaMan, contMan: nt.recibos[i].contMan, tam: nt.recibos[i].tam }), nt.recibos.splice(i, 1, rc); else nt.recibos.push(rc); }
+      else if (rc) { rc.file = f; const i = nt.recibos.findIndex(x => x.recibo === rc.recibo); if (i >= 0) Object.assign(rc, { depto: nt.recibos[i].depto, fechaMan: nt.recibos[i].fechaMan, contMan: nt.recibos[i].contMan, camMan: nt.recibos[i].camMan, tam: nt.recibos[i].tam }), nt.recibos.splice(i, 1, rc); else nt.recibos.push(rc); }
       else ntDoc(f, ntEsEmpaque(f.name) || /PACKING\s*LIST|LISTA DE EMPAQUE/i.test(todo.slice(0, 400)) && !/INVOICE|FACTURA/i.test(todo.slice(0, 400)) ? 'empaque' : 'factura', todo);   // factura u otro soporte
     } catch (e) { raros.push(f.name); }
   }
@@ -3155,7 +3155,7 @@ async function ntAgregar(files) {
   ntPintar();
 }
 const ntZL = () => $('#ntTipo').value !== 'imp';
-const ntCamion = () => ntTram() ? 'Camiones ' + (nt.tram === 'Sababa Import' ? 'Sababa' : ntTram()) : '';
+const ntCamion = r => (r && r.camMan) || (nt.tram === 'Sababa Import' ? 'Sababa' : ntTram() || '');
 function ntPintar() {
   $('#ntEq').previousElementSibling.textContent = ntZL() ? 'Total de camiones' : 'Total de equipos (contenedores o camiones)';
   $('#ntPegaBox').style.display = ntZL() && nt.instr.length && !nt.instr[0].imp ? 'none' : '';
@@ -3174,7 +3174,7 @@ function ntPintar() {
     if (r.ins) usadas.add(r.ins); });
   nt.recibos.forEach(r => { const x = rep.get(r.interna) || nt.rep.find(y => ntClave(y.prov) === ntClave(r.factProv) || r.ins && ntMisma(y.prov, r.ins.fact)) || {}, xl = r.ins ? r.ins.monto : 0;
     r.nombre = x.nombre || (r.ins && r.ins.imp ? r.ins.razon : ''); r.codigo = ntCodigo(r.nombre); r.montoRep = x.monto || 0; const primero = r.ins && nt.recibos.find(o => o.ins === r.ins) === r; r.monto = r.montoMan != null ? r.montoMan : r.ins && r.ins.imp ? (primero ? xl : 0) : xl && r.montoRep < xl ? xl : r.montoRep || xl;
-    const suyo = d => d.rec ? d.rec === r.recibo : uno || d.clave.includes(ntClave(r.factProv)) || ntNums((r.ins && r.ins.fact) || r.factProv).concat(ntNums(r.factProv)).some(n => d.clave.includes(n)); r.facturas = nt.docs.filter(d => d.tipo !== 'empaque' && suyo(d)).map(d => d.file); r.empaques = nt.docs.filter(d => d.tipo === 'empaque' && suyo(d)).map(d => d.file); r.cont = r.contMan != null ? r.contMan : (r.ins && r.ins.cont) || ''; r.fecha = r.fechaMan != null ? r.fechaMan : nt.capFecha || (r.ins && r.ins.fecha) || ''; if (ntZL() && (!r.env || r.env.estado === 'error')) { r.cont = ntCamion(); r.tam = ''; } if (!r.depto) r.depto = r.ins ? ntMapDepto(r.ins.depto) : ''; if (r.ins && r.ins.imp) r.ins.comprador = 'Compras ' + (r.depto || r.ins.depto); });
+    const suyo = d => d.rec ? d.rec === r.recibo : uno || d.clave.includes(ntClave(r.factProv)) || ntNums((r.ins && r.ins.fact) || r.factProv).concat(ntNums(r.factProv)).some(n => d.clave.includes(n)); r.facturas = nt.docs.filter(d => d.tipo !== 'empaque' && suyo(d)).map(d => d.file); r.empaques = nt.docs.filter(d => d.tipo === 'empaque' && suyo(d)).map(d => d.file); r.cont = r.contMan != null ? r.contMan : (r.ins && r.ins.cont) || ''; r.fecha = r.fechaMan != null ? r.fechaMan : nt.capFecha || (r.ins && r.ins.fecha) || ''; if (ntZL() && (!r.env || r.env.estado === 'error')) { r.cont = ntCamion(r); r.tam = ''; } if (!r.depto) r.depto = r.ins ? ntMapDepto(r.ins.depto) : ''; if (r.ins && r.ins.imp) r.ins.comprador = 'Compras ' + (r.depto || r.ins.depto); });
   const chips = el('div', 'nt-chips'), chip = (t, ok) => chips.append(el('span', 'st ' + (ok ? 'ok' : 'wip'), t));
   chip(nt.instr.length ? ($('#ntTipo').value === 'imp' ? 'Filas pegadas ✓ · ' : 'Instructivo ✓ · ') + nt.instr.length + (nt.instr.length === 1 ? ' línea' : ' líneas') : ($('#ntTipo').value === 'imp' ? 'Falta pegar las filas' : 'Falta el instructivo (Excel)'), nt.instr.length);
   chip(nt.rep.length ? 'Reporte ✓ · embarque ' + nt.emb + ' · ' + nt.rep.length + ' facturas' : 'Falta el reporte de facturas (nombres de proveedor)', nt.rep.length);
@@ -3205,8 +3205,9 @@ function ntPintar() {
       else { td.textContent = v; if (i === 5 && r && r.ins) { td.dataset.comp = ntComp(r); td.textContent = ntNombre(ntComp(r)); } if (i === 2 && r && r.nombre && !r.codigo) ntCrearProv(td, r.nombre); }
       tr.append(td); });
     const tc = el('td', 'nt-cont');
-    if (r && ntZL()) { const sc = el('select'), op = [['', 'Elige los camiones'], ['Sababa Import', 'Camiones Sababa'], ['CIF Express', 'Camiones CIF Express'], ['Transporte Gómez', 'Camiones Transporte Gómez'], ['Otros', nt.tramOtro ? 'Camiones ' + nt.tramOtro : 'Otros']];
-      op.forEach(([v, t]) => sc.append(Object.assign(el('option', '', t), { value: v }))); sc.value = nt.tram || ''; sc.disabled = !!r.env && r.env.estado !== 'error'; sc.onchange = () => { nt.tram = sc.value; ntPintar(); }; tc.append(sc); }
+    if (r && ntZL()) { const sc = el('select'), op = ['Sababa', 'CIF Express', 'Consolidado', 'Transporte Gómez']; if (r.cont && !op.includes(r.cont)) op.push(r.cont);
+      ['', ...op].forEach(v => sc.append(Object.assign(el('option', '', v || 'Elegir'), { value: v }))); sc.value = r.cont; sc.style.minWidth = '150px'; sc.disabled = !!r.env && r.env.estado !== 'error';
+      sc.onchange = () => { r.camMan = sc.value; const t = { Sababa: 'Sababa Import', 'CIF Express': 'CIF Express', 'Transporte Gómez': 'Transporte Gómez' }[sc.value]; if (t && !nt.tram) nt.tram = t; ntPintar(); }; tc.append(sc); }
     else if (r) { const n = el('input'), t2 = el('select'), quieto = !!r.env && r.env.estado !== 'error'; n.type = 'text'; n.placeholder = 'Número o camión'; n.setAttribute('list', 'ntCamiones'); n.value = r.cont; n.disabled = t2.disabled = quieto; n.oninput = () => { r.contMan = r.cont = n.value.trim(); };
       ['', "20'", "40'", "40' HC", "45'", 'LCL (carga suelta)', 'Furgón'].forEach(v => t2.append(Object.assign(el('option', '', v || 'Tamaño / furgón'), { value: v }))); t2.value = r.tam || ''; t2.onchange = () => { r.tam = t2.value; }; tc.append(n, t2); }
     tr.insertBefore(tc, tr.children[4]); tb.append(tr); });
@@ -3251,7 +3252,7 @@ function ntAcciones(box) {
   const le = el('label', 'nt-nombre nt-comp'), ie = el('input'); ie.type = 'text'; ie.inputMode = 'numeric'; ie.value = nt.emb || ''; ie.oninput = () => { nt.emb = ie.value.trim(); }; le.append(el('span', '', 'Número de embarque'), ie); box.append(le);
   const lt = el('label', 'nt-nombre nt-comp'), st = el('select'), ot = el('input'); ot.type = 'text'; ot.placeholder = 'Nombre del tramitador'; ot.value = nt.tramOtro || '';
   ['', 'Sababa Import', 'CIF Express', 'Transporte Gómez', 'Otros'].forEach(v => st.append(Object.assign(el('option', '', v || 'Elige el tramitador'), { value: v }))); st.value = nt.tram || ''; ot.hidden = st.value !== 'Otros';
-  st.onchange = () => { nt.tram = st.value; ntPintar(); }; ot.oninput = () => { nt.tramOtro = ot.value.trim(); if (ntZL()) pend.forEach(x => { x.cont = ntCamion(); }); }; lt.append(el('span', '', 'Tramitador'), st, ot); box.append(lt);
+  st.onchange = () => { nt.tram = st.value; ntPintar(); }; ot.oninput = () => { nt.tramOtro = ot.value.trim(); if (ntZL()) pend.forEach(x => { x.cont = ntCamion(x); }); }; lt.append(el('span', '', 'Tramitador'), st, ot); box.append(lt);
   new Map(nuevos.filter(r => r.ins && ntComp(r)).map(r => [norm(ntComp(r)).trim(), ntComp(r).trim()])).forEach((c, k) => {
     const lb = el('label', 'nt-nombre'), i = el('input'); i.type = 'text'; i.value = ntNombre(c);
     i.onchange = () => { if (i.value.trim()) ntNom[k] = i.value.trim(); else ntNom[k] = ''; store.set('ntNombres', ntNom); idb('readwrite', st => st.put(ntNom, 'ntNombres')).then(() => toast('Comprador guardado ✓')).catch(() => toast('No se pudo guardar el nombre')); document.querySelectorAll('#ntRes td[data-comp]').forEach(td => { td.textContent = ntNombre(td.dataset.comp); }); i.value = ntNombre(c); };
@@ -3320,7 +3321,7 @@ async function ntEnviar(pend) {
   if (!ntTram()) return dialog({ tipo: 'warn', titulo: 'Falta el tramitador', texto: 'Elige el tramitador (en «Otros», escribe el nombre) y vuelve a enviar.' });
   const sinComp = pend.filter(r => !(r.ins && ntComp(r)));
   if (sinComp.length) return dialog({ tipo: 'warn', titulo: 'Falta el comprador', texto: 'Recibos sin comprador en el Excel: ' + sinComp.map(r => r.recibo).join(', ') + '. Corrige el instructivo y súbelo otra vez.' });
-  if (ntZL()) pend.forEach(x => { x.cont = ntCamion(); x.tam = ''; });
+  if (ntZL()) pend.forEach(x => { x.cont = ntCamion(x); x.tam = ''; });
   const usados = new Map();
   pend.forEach(r => { r.adj = [[r.file, 'RECIBO ' + r.recibo + ' ' + r.nombre]].concat(r.facturas.map((f, i) => [f, 'FACTURA ' + r.factProv + ' ' + r.recibo + (i ? ' ' + (i + 1) : '')]), r.empaques.map((f, i) => [f, 'PACKING LIST ' + r.factProv + ' ' + r.recibo + (i ? ' ' + (i + 1) : '')]))
     .map(([file, n]) => { if (!usados.has(file)) usados.set(file, nombreSeguro(n) + (file.name.match(/\.\w+$/) || ['.pdf'])[0].toLowerCase()); return { file, nombre: usados.get(file) }; }); });
@@ -3422,9 +3423,11 @@ function ntHPintar() {
   ntHBorrados(box);
   datos.forEach(x => {
     const d = el('details', 'nt-h'), s = el('summary'); d.open = ntHAbiertos.has(x.id); d.ontoggle = () => { ntHAbiertos[d.open ? 'add' : 'delete'](x.id); };
-    s.append(el('b', '', ntFechaTxt(x.lineas[0].fecha) + ' · Embarque ' + x.emb + ' · ' + x.tipo + (x.via ? ' ' + x.via : '') + ' · ' + ntBod(x.bodega) + (x.tramitador ? ' · ' + x.tramitador : '')),
+    const tx = el('div', 'nt-h-t'), bs = el('div', 'nt-h-b');
+    tx.append(el('b', '', ntFechaTxt(x.lineas[0].fecha) + ' · Embarque ' + x.emb + ' · ' + x.tipo + (x.via ? ' ' + x.via : '') + ' · ' + ntBod(x.bodega) + (x.tramitador ? ' · ' + x.tramitador : '')),
       el('span', '', x.deptos + ' deptos · ' + x.facturas + ' facturas · ' + mil(x.bultos) + ' bultos · ' + mil(x.piezas) + ' piezas · $' + ntMonto(x.monto)), el('span', '', 'Completos: ' + x.completos + ' · Parciales: ' + x.parciales + ' · Pendientes: ' + x.sin));
-    [['Recibos ' + x.oks + ' de ' + x.ls.length, x.pr], ['Piezas', x.pp]].forEach(([t, p]) => { const b = el('div', 'av-bar'), i = el('i'); i.style.width = p + '%'; b.append(i); s.append(el('small', '', t + ' · ' + Math.floor(p) + '%'), b); });
+    [['Recibos ' + x.oks + ' de ' + x.ls.length, x.pr], ['Piezas', x.pp]].forEach(([t, p]) => { const b = el('div', 'av-bar'), i = el('i'); i.style.width = p + '%'; b.append(i); const g = el('div'); g.append(el('small', '', t + ' · ' + Math.floor(p) + '%'), b); bs.append(g); });
+    s.append(tx, bs);
     const w = el('div', 'tabla'), t = el('table', 'tbl sm'), h = el('tr');
     ['Completado', 'Tipo de trabajo', 'Recibo', 'Proveedor', 'Departamento', 'Factura', 'Comprador', 'Bultos', 'Piezas', 'Monto', x.tipo === 'Zona libre' ? 'Camiones' : 'Contenedor / furgón'].forEach(n => h.append(el('th', '', n))); t.append(h);
     x.ls.forEach(l => { const tr = el('tr'), c = el('input'), td = el('td'); c.type = 'checkbox'; c.checked = l.ok;
