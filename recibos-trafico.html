@@ -3083,7 +3083,7 @@ async function ntLeerInstr(file) {
   if (!window.XLSX) await loadScript(XLSXJS);
   const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' }), rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '' });
   const k = (r, re) => { const key = Object.keys(r).find(x => re.test(norm(x).trim())); return key ? r[key] : ''; };
-  return rows.map(r => ({ prov: String(k(r, /^proveedor/i)).trim(), depto: String(k(r, /^departamento/i)).trim(), fact: String(k(r, /pedido\/fact/i)).trim(), comprador: String(k(r, /^comprador/i)).trim(), monto: ntNum(k(r, /^(?!.*(bulto|cant|pieza)).*(monto|importe|valor|total|fob)/i)), cant: ntNum(k(r, /^cant/i)), oc: String(k(r, /^o\/c/i)).trim(), destino: String(k(r, /^destino/i)).trim(), fecha: ntFecha(k(r, /fecha.*(prog|lleg|arrib|entreg)/i) || k(r, /^fecha/i)) }))
+  return rows.map(r => ({ prov: String(k(r, /^proveedor/i)).trim(), depto: String(k(r, /^departamento/i)).trim(), fact: String(k(r, /pedido\/fact/i)).trim(), comprador: String(k(r, /^comprador/i)).trim(), monto: ntNum(k(r, /^(?!.*(bulto|cant|pieza|sababa)).*(monto|importe|valor|total|fob)/i)), cant: ntNum(k(r, /^cant/i)), oc: String(k(r, /^o\/c/i)).trim(), destino: String(k(r, /^destino/i)).trim(), fecha: ntFecha(k(r, /^programa|fecha.*(prog|lleg|arrib|entreg)/i)) }))
     .filter(r => r.prov && r.fact && r.cant && !/^totales/i.test(r.prov));
 }
 function ntFecha(v) {   // Excel: número de serie o texto día/mes/año
@@ -3113,7 +3113,14 @@ function ntFechaPegada(t) {   // «6-ene-26», «6-Jan» o lo que entienda ntFec
   return an + '-' + String(mes).padStart(2, '0') + '-' + m[1].padStart(2, '0');
 }
 function ntPegar(texto) {
-  const filas = ntTsv(texto).filter(f => f.some(Boolean) && !/^departamento$/i.test(f[0]));
+  const filas = ntTsv(texto).filter(f => f.some(Boolean) && !/^(departamento|proveedor|totales)$/i.test(f[0]));
+  const zl = filas.filter(f => f.length >= 9 && f.length < 19 && f[0] && f[2] && /^\d[\d,]*$/.test(f[8]));
+  if (zl.length) {
+    $('#ntTipo').value = 'zl';
+    nt.instr = zl.map(f => ({ prov: f[0], depto: f[1], fact: f[2], comprador: f[4], monto: ntNum((f[6] || '').replace(/[^\d.,-]/g, '')), cant: ntNum(f[8]), destino: f[10] || '', fecha: ntFechaPegada(f[11]), oc: f[13] || '' }));
+    const m = $('#ntMsg'), fuera = filas.filter(f => f[0] && f[2] && !zl.includes(f)).length; m.className = fuera ? 'warn err' : 'msg'; m.textContent = fuera ? fuera + ' filas sin cantidad quedaron fuera.' : '';
+    return ntPintar();
+  }
   const ok = filas.filter(f => f.length >= 5 && f[1] && f[3]);
   if (ok.length) $('#ntTipo').value = 'imp';
   nt.instr = ok.map(f => ({ imp: true, depto: f[0], prov: f[1], cont: f[2] || '', fact: f[3], monto: ntNum((f[4] || '').replace(/[^\d.,-]/g, '')), cant: ntNum(f[20] || 0), oc: f[19] || '', origen: f[11] || '', fecha: ntFechaPegada(f[16]), comprador: 'Compras ' + f[0], destino: '' }));
@@ -3154,7 +3161,7 @@ async function ntAgregar(files) {
       if (/\.(xlsx?|csv)$/i.test(f.name)) { const imp = $('#ntTipo').value === 'imp' && !ntEsEmpaque(f.name), i = imp || ntEsEmpaque(f.name) ? [] : await ntLeerInstr(f); if (i.length) { nt.instr = i; $('#ntTipo').value = 'zl'; $('#ntPega').value = ''; } else ntDoc(f, imp ? 'factura' : 'empaque'); continue; }
       if (!/\.pdf$/i.test(f.name)) { raros.push(f.name); continue; }
       const pos = await ntLeerPdf(f), todo = pos.map(c => c.s).join(' ').replace(/\s+/g, ' '), rep = ntParseReporte(ntLineas(pos)), rc = rep ? null : ntParseRecibo(todo, pos);
-      if (rep) { nt.rep = rep.facturas; nt.emb = rep.emb; }
+      if (rep) { nt.rep = rep.facturas; if (!nt.embMan) nt.emb = rep.emb; }
       else if (rc) { rc.file = f; const i = nt.recibos.findIndex(x => x.recibo === rc.recibo); if (i >= 0) Object.assign(rc, { depto: nt.recibos[i].depto, fechaMan: nt.recibos[i].fechaMan, contMan: nt.recibos[i].contMan, camMan: nt.recibos[i].camMan, provMan: nt.recibos[i].provMan, tam: nt.recibos[i].tam }), nt.recibos.splice(i, 1, rc); else nt.recibos.push(rc); }
       else ntDoc(f, ntEsEmpaque(f.name) || /PACKING\s*LIST|LISTA DE EMPAQUE/i.test(todo.slice(0, 400)) && !/INVOICE|FACTURA/i.test(todo.slice(0, 400)) ? 'empaque' : 'factura', todo);   // factura u otro soporte
     } catch (e) { raros.push(f.name); }
@@ -3184,22 +3191,22 @@ function ntPintar() {
   $('#ntEq').previousElementSibling.textContent = ntZL() ? 'Total de camiones' : 'Total de equipos (contenedores o camiones)';
   $('#ntPegaBox').style.display = ntZL() && nt.instr.length && !nt.instr[0].imp ? 'none' : '';
   const box = $('#ntRes'); box.textContent = ''; $('#ntLimpiar').hidden = !(nt.recibos.length || nt.instr.length || nt.rep.length || nt.docs.length);
-  if (!$('#ntLimpiar').hidden && !$('#ntLimpiar').onclick) $('#ntLimpiar').onclick = () => { $('#ntPega').value = ''; $('#ntPL').checked = false; $('#ntEq').value = 1; nt.man = {}; ntPLver(); ['#ntVia', '#ntDoc', '#ntPuerto'].forEach(q => { $(q).value = ''; }); $('#ntCapMsg').textContent = ''; Object.assign(nt, { via: '', doc: '', puerto: '', capFecha: '', tram: '', tramMan: false, provIns: {}, tramOtro: '', recibos: [], instr: [], rep: [], docs: [], emb: '' }); ntPintar(); };
+  if (!$('#ntLimpiar').hidden && !$('#ntLimpiar').onclick) $('#ntLimpiar').onclick = () => { $('#ntPega').value = ''; $('#ntPL').checked = false; $('#ntEq').value = 1; nt.man = {}; ntPLver(); ['#ntVia', '#ntDoc', '#ntPuerto'].forEach(q => { $(q).value = ''; }); $('#ntCapMsg').textContent = ''; Object.assign(nt, { via: '', doc: '', puerto: '', capFecha: '', tram: '', tramMan: false, provIns: {}, tramOtro: '', recibos: [], instr: [], rep: [], docs: [], emb: '', embMan: false, fechaGen: null }); ntPintar(); };
   const rep = new Map(nt.rep.map(r => [r.interna, r])), toks = x => String(x).toUpperCase().split(/[\/\s]+/).filter(Boolean);
   const uno = nt.recibos.length === 1;
   const usadas = new Set(), man = nt.man || (nt.man = {});
   nt.instr.forEach((i, n) => { i.k = n + '|' + i.fact; const m = man[i.k]; i.nums = m ? m.nums.slice(0, m.n).filter(Boolean) : []; i.n = m ? m.n : 0;
     const y = nt.rep.find(z => ntClave(z.prov) === ntClave(i.fact) || ntMisma(z.prov, i.fact)); i.razon = y ? y.nombre : i.prov; });
-  nt.recibos.forEach(r => { r.ins = nt.instr.find(i => i.nums.includes(String(r.recibo))); });
+  nt.recibos.forEach(r => { r.ins = (nt.instr.includes(r.lineaMan) && r.lineaMan) || nt.instr.find(i => i.nums.includes(String(r.recibo))); });
   nt.recibos.filter(r => !r.ins).forEach(r => { const libre = i => !i.n || i.nums.length < i.n && i.n > nt.recibos.filter(o => o.ins === i).length;
-    const c = nt.instr.filter(i => libre(i) && (toks(i.fact).includes(String(r.factProv).toUpperCase()) || ntMisma(i.fact, r.factProv)));
+    const c = nt.instr.filter(i => !i.quitada && libre(i) && (toks(i.fact).includes(String(r.factProv).toUpperCase()) || ntMisma(i.fact, r.factProv)));
     r.ins = c.find(i => !usadas.has(i) && i.cant === r.bultos) || c.find(i => !usadas.has(i)) || c[0];
     if (!r.ins && uno && nt.instr.length === 1 && libre(nt.instr[0])) r.ins = nt.instr[0];
     if (r.ins) usadas.add(r.ins); });
   nt.recibos.filter(r => !r.ins).forEach(r => { const c = nt.instr.filter(i => !i.n && !i.quitada && i.cant === r.bultos && !nt.recibos.some(o => o.ins === i)); if (c.length === 1) r.ins = c[0]; });
   nt.recibos.forEach(r => { const x = rep.get(r.interna) || nt.rep.find(y => ntClave(y.prov) === ntClave(r.factProv) || r.ins && ntMisma(y.prov, r.ins.fact)) || {}, xl = r.ins ? r.ins.monto : 0;
     const pm = ntZL() ? r.provMan || (r.ins && (nt.provIns || {})[r.ins.k]) : null; r.nombre = pm ? pm.nombre : x.nombre || (r.ins && r.ins.imp ? r.ins.razon : ''); r.codigo = pm ? pm.codigo : ntCodigo(r.nombre); r.montoRep = x.monto || 0; const primero = r.ins && nt.recibos.find(o => o.ins === r.ins) === r; r.monto = r.montoMan != null ? r.montoMan : r.ins && r.ins.imp ? (primero ? xl : 0) : xl && r.montoRep < xl ? xl : r.montoRep || xl;
-    const suyo = d => d.rec ? d.rec === r.recibo : uno || d.clave.includes(ntClave(r.factProv)) || ntNums((r.ins && r.ins.fact) || r.factProv).concat(ntNums(r.factProv)).some(n => d.clave.includes(n)); r.facturas = nt.docs.filter(d => d.tipo !== 'empaque' && suyo(d)).map(d => d.file); r.empaques = nt.docs.filter(d => d.tipo === 'empaque' && suyo(d)).map(d => d.file); r.cont = r.contMan != null ? r.contMan : (r.ins && r.ins.cont) || ''; r.fecha = r.fechaMan != null ? r.fechaMan : nt.capFecha || (r.ins && r.ins.fecha) || ''; if (ntZL() && (!r.env || r.env.estado === 'error')) { r.cont = ntCamion(r); r.tam = ''; } if (!r.depto) r.depto = r.ins ? ntMapDepto(r.ins.depto) : ''; if (r.ins && r.ins.imp) r.ins.comprador = 'Compras ' + (r.depto || r.ins.depto); });
+    const suyo = d => d.rec ? d.rec === r.recibo : uno || d.clave.includes(ntClave(r.factProv)) || ntNums((r.ins && r.ins.fact) || r.factProv).concat(ntNums(r.factProv)).some(n => d.clave.includes(n)); r.facturas = nt.docs.filter(d => d.tipo !== 'empaque' && suyo(d)).map(d => d.file); r.empaques = nt.docs.filter(d => d.tipo === 'empaque' && suyo(d)).map(d => d.file); r.cont = r.contMan != null ? r.contMan : (r.ins && r.ins.cont) || ''; r.fecha = r.fechaMan != null ? r.fechaMan : nt.fechaGen != null ? nt.fechaGen : nt.capFecha || (r.ins && r.ins.fecha) || ''; if (ntZL() && (!r.env || r.env.estado === 'error')) { r.cont = ntCamion(r); r.tam = ''; } if (!r.depto) r.depto = r.ins ? ntMapDepto(r.ins.depto) : ''; if (r.ins && r.ins.imp) r.ins.comprador = 'Compras ' + (r.depto || r.ins.depto); });
   if (ntZL() && !nt.tramMan) { const si = nt.recibos.some(x => /^\s*S\.\s*I\b/i.test(x.nombre || '')); nt.tram = si ? 'Sababa Import' : '';
     nt.recibos.forEach(x => { if (!x.env || x.env.estado === 'error') x.cont = ntCamion(x); }); }
   const chips = el('div', 'nt-chips'), chip = (t, ok) => chips.append(el('span', 'st ' + (ok ? 'ok' : 'wip'), t));
@@ -3213,7 +3220,30 @@ function ntPintar() {
   sueltos.forEach(d => { const l = el('label', 'pw-f'), sel = el('select'); sel.append(Object.assign(el('option', '', 'No enviar (elige su recibo)'), { value: '' }));
     nt.recibos.forEach(r => sel.append(Object.assign(el('option', '', r.recibo + ' · ' + r.factProv), { value: r.recibo })));
     sel.onchange = () => { d.rec = sel.value; ntPintar(); }; l.append(el('span', '', 'Sin recibo: ' + d.file.name), sel); box.append(l); });
-  if (!nt.recibos.length && !nt.instr.length) return;
+  if (!nt.recibos.length && !nt.instr.length && !nt.rep.length) return;
+  const cab = el('div', 'nt-comp');
+  const lf = el('label', 'nt-nombre'), fg = el('input'); fg.type = 'date';
+  fg.value = nt.fechaGen != null ? nt.fechaGen : nt.capFecha || (nt.instr.find(i => i.fecha) || {}).fecha || '';
+  fg.onchange = () => { nt.fechaGen = fg.value; nt.recibos.forEach(r => { if (!r.env || r.env.estado === 'error') delete r.fechaMan; }); ntPintar(); };
+  lf.append(el('span', '', 'Fecha programada (todas)'), fg);
+  const le = el('label', 'nt-nombre'), ie = el('input'); ie.type = 'text'; ie.inputMode = 'numeric'; ie.value = nt.emb || ''; ie.placeholder = 'Por asignar';
+  ie.oninput = () => { nt.emb = ie.value.trim(); nt.embMan = !!nt.emb; };
+  le.append(el('span', '', 'Número de embarque'), ie); cab.append(lf, le); box.append(cab);
+  const lineas = nt.instr.filter(i => !i.quitada), de = i => nt.recibos.filter(o => o.ins === i);
+  const sinRec = lineas.filter(i => de(i).length < Math.max(i.n, 1)).length, noCuadra = lineas.filter(i => de(i).length && i.cant && de(i).reduce((t, o) => t + o.bultos, 0) !== i.cant).length;
+  const sueltosR = nt.recibos.filter(r => !r.ins), sinFac = nt.recibos.filter(r => !r.facturas.length).length, sinDato = nt.recibos.filter(r => (!r.env || r.env.estado === 'error') && !(r.nombre && ntDeptoOk(r) && r.fecha)).length;
+  const control = [['Listado (Excel o pegado)', nt.instr.length, ''], ['Reporte del embarque', nt.rep.length, ''],
+    ['Recibos en todas las líneas', lineas.length && !sinRec && !sueltosR.length, sinRec ? 'faltan en ' + sinRec : sueltosR.length ? sueltosR.length + ' fuera del cuadro' : ''],
+    ['Bultos cuadran', nt.recibos.length && !noCuadra, noCuadra ? noCuadra + ' no cuadran' : ''],
+    ['Facturas adjuntas', nt.recibos.length && !sinFac, sinFac ? 'faltan ' + sinFac : ''],
+    ['Proveedor, departamento y fecha', nt.recibos.length && !sinDato, sinDato ? sinDato + ' por completar' : '']];
+  nt.completo = control.every(c => c[1]);
+  const lista = el('div', 'av'); lista.append(el('b', '', nt.completo ? 'Todo listo para enviar' : 'Esperando documentos'));
+  control.forEach(([t, ok, det]) => lista.append(el('div', '', (ok ? '✅ ' : '⏳ ') + t + (det ? ' — ' + det : '')))); box.append(lista);
+  if ((!nt.instr.length || !nt.rep.length) && !nt.recibos.some(r => r.env)) return;
+  sueltosR.forEach(r => { const av = el('label', 'warn'), sel = el('select'); sel.append(Object.assign(el('option', '', 'Asignar a una línea'), { value: '' }));
+    lineas.forEach((i, n) => sel.append(Object.assign(el('option', '', i.razon + ' · ' + i.fact), { value: n })));
+    sel.onchange = () => { r.lineaMan = lineas[sel.value]; ntPintar(); }; av.append(el('span', '', '⚠️ El recibo ' + r.recibo + ' (' + r.bultos + ' bultos) no está en el cuadro. '), sel); box.append(av); });
   ntPorLinea(box);
   const totI = nt.instr.filter(i => !i.quitada || nt.recibos.some(o => o.ins === i)).reduce((t, i) => t + i.cant, 0), recB = nt.recibos.reduce((t, r) => t + r.bultos, 0);
   if (totI) { const pct = Math.min(100, recB / totI * 100), c = el('div', 'av'), bar = el('div', 'av-bar'), b = el('i'); b.style.width = pct + '%'; bar.append(b);
@@ -3221,8 +3251,8 @@ function ntPintar() {
   const filas = nt.recibos.map(r => { const ok = r.ins && (!r.ins.cant || r.ins.cant === nt.recibos.filter(o => o.ins === r.ins).reduce((t, o) => t + o.bultos, 0));
     return [r.fecha, r.recibo, r.nombre ? (r.codigo ? r.codigo + ' · ' : '') + r.nombre : '—', r.factProv + (r.facturas.length ? ' 📎' : ' (sin PDF)'), r.depto, r.ins ? ntComp(r) : '—', r.bultos, mil(r.piezas), ntMonto(r.monto), ntEstado(r, ok), r]; });
   nt.instr.forEach(i => { const hay = nt.recibos.filter(r => r.ins === i), faltan = i.nums.filter(n => !hay.some(r => String(r.recibo) === n));
-    if (i.quitada || (!i.n && nt.rep.length && nt.recibos.length >= nt.rep.length)) return;
-    for (let n = hay.length; n < Math.max(i.n, 1); n++) filas.push([ntFechaTxt(i.fecha), faltan.shift() || '—', i.razon, i.fact, i.depto, i.comprador, '— / ' + i.cant, '—', n ? '—' : ntMonto(i.monto), 'Falta el recibo', null, i]); });
+    if (i.quitada) return;
+    for (let n = hay.length; n < Math.max(i.n, 1); n++) filas.push([ntFechaTxt(nt.fechaGen != null ? nt.fechaGen : i.fecha), faltan.shift() || '—', i.razon, i.fact, i.depto, i.comprador, '— / ' + i.cant, '—', n ? '—' : ntMonto(i.monto), 'Falta el recibo', null, i]); });
   const w = el('div', 'tabla'), t = el('table', 'tbl sm'), th = el('thead'), r0 = el('tr'), dl = el('datalist'); dl.id = 'ntDeps'; LISTAS.departamentos.forEach(d => dl.append(Object.assign(el('option'), { value: d.trim() })));
   ['Fecha programada', 'Recibo', 'Proveedor', 'Factura', 'Departamento', 'Comprador', 'Bultos', 'Piezas', 'Monto', 'Estado'].forEach(h => r0.append(el('th', '', h))); th.append(r0); t.append(th);
   const tb = el('tbody'); filas.forEach(f => { const tr = el('tr'), r = f[10]; f.slice(0, 10).forEach((v, i) => { const td = el('td', i === 9 ? (/✓/.test(v) ? 'ok' : 'warn') : '');
@@ -3230,7 +3260,7 @@ function ntPintar() {
       else if (i === 4 && r) { const inp = el('input'); inp.type = 'text'; inp.value = v || ''; inp.setAttribute('list', 'ntDeps'); inp.onchange = () => { r.depto = inp.value.trim(); ntPintar(); }; td.append(inp); }
       else if (i === 6 && r) { const inp = el('input'); inp.type = 'number'; inp.min = 0; inp.value = v; inp.disabled = !!r.env && r.env.estado !== 'error'; inp.onchange = () => { r.bultos = ntNum(inp.value); ntPintar(); }; td.append(inp, el('small', '', r.ins && r.ins.cant ? 'de ' + r.ins.cant : '')); }
       else if (i === 8 && r) { const inp = el('input'); inp.type = 'text'; inp.inputMode = 'decimal'; inp.value = r.monto ? ntMonto(r.monto) : ''; inp.disabled = !!r.env && r.env.estado !== 'error'; inp.onchange = () => { r.montoMan = inp.value.trim() ? ntNum(inp.value) : null; ntPintar(); }; td.append(inp); }
-      else if (i === 2 && ntZL() && (!r || !r.env || r.env.estado === 'error')) { const ins = r ? r.ins : f[11], man = nt.provIns || (nt.provIns = {}), pm = r ? (r.nombre ? { codigo: r.codigo, nombre: r.nombre } : null) : man[ins.k];
+      else if (i === 2 && ntZL() && (!r || !r.env || r.env.estado === 'error')) { const ins = r ? r.ins : f[11], man = nt.provIns || (nt.provIns = {}), pm = r ? (r.nombre ? { codigo: r.codigo, nombre: r.nombre } : null) : man[ins.k] || (ins.razon && (ins.razon !== ins.prov || ntCodigo(ins.razon)) ? { codigo: ntCodigo(ins.razon), nombre: ins.razon } : null);
         ntProvCampo(td, pm ? pm.nombre + (pm.codigo ? ' · ' + pm.codigo : '') : '', ins ? ins.prov : '', h => { if (r) { r.provMan = h; if (!h && ins) delete man[ins.k]; } else man[ins.k] = h; });
         if (r && r.nombre && !r.codigo) ntCrearProv(td, r.nombre); }
       else { td.textContent = v; if (i === 5 && r && r.ins) { td.dataset.comp = ntComp(r); td.textContent = ntNombre(ntComp(r)); } if (i === 2 && r && r.nombre && !r.codigo) ntCrearProv(td, r.nombre); }
@@ -3283,8 +3313,7 @@ function ntAcciones(box) {
   if (!nuevos.length) return;
   const bar = el('div', 'wiz-nav nt-nav'), sb = el('select'), b = el('button', 'primary', (ntEsPrueba() ? 'Enviar PRUEBA' : 'Enviar notificaciones') + (pend.length ? ' (' + pend.length + ')' : '')), l = el('label', 'pw-f');
   BODEGAS.forEach(x => sb.append(Object.assign(el('option', '', x.t), { value: x.v }))); sb.value = nt.bodega || store.get('bodega', 'CDF'); sb.onchange = () => { nt.bodega = sb.value; store.set('bodega', sb.value); };
-  b.type = 'button'; b.disabled = !pend.length; b.onclick = () => ntEnviar(pend); l.append(el('span', '', 'Bodega que recibe'), sb); bar.append(l, b); box.append(bar);
-  const le = el('label', 'nt-nombre nt-comp'), ie = el('input'); ie.type = 'text'; ie.inputMode = 'numeric'; ie.value = nt.emb || ''; ie.placeholder = ntZL() ? 'Por asignar' : ''; ie.oninput = () => { nt.emb = ie.value.trim(); }; le.append(el('span', '', 'Número de embarque'), ie); box.append(le);
+  b.type = 'button'; b.disabled = !pend.length || !nt.completo; b.onclick = () => ntEnviar(pend); l.append(el('span', '', 'Bodega que recibe'), sb); bar.append(l, b); box.append(bar);
   const lt = el('label', 'nt-nombre nt-comp'), st = el('select'), ot = el('input'); ot.type = 'text'; ot.placeholder = 'Nombre del tramitador'; ot.value = nt.tramOtro || '';
   ['', 'Sababa Import', 'CIF Express', 'Transporte Gómez', 'Otros'].forEach(v => st.append(Object.assign(el('option', '', v || 'Elige el tramitador'), { value: v }))); st.value = nt.tram || ''; ot.hidden = st.value !== 'Otros';
   st.onchange = () => { nt.tram = st.value; nt.tramMan = true; ntPintar(); }; ot.oninput = () => { nt.tramOtro = ot.value.trim(); if (ntZL()) pend.forEach(x => { x.cont = ntCamion(x); }); }; lt.append(el('span', '', 'Tramitador'), st, ot); box.append(lt);
