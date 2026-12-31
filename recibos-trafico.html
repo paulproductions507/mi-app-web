@@ -826,7 +826,8 @@ const ICONOS = {
 let dlgTimer = null, dlgPrev = null, askRes = null;
 let paso = 0;
 let nubeRows = null, nubeError = false, sincronizando = false, srvOn = false;   // 0 = asistente cerrado · 1 cargar · 2 confirmar · 3 enviar
-function dialog({ tipo = 'info', titulo = '', texto = '', boton = 'OK', auto = 0 }) {
+function dialog({ tipo = 'info', titulo = '', texto = '', boton = 'OK', auto = 0, fijo = false }) {
+  $('#dlgBack').dataset.fijo = fijo ? '1' : '';
   const back = $('#dlgBack'), bar = $('#dlgBar');
   clearTimeout(dlgTimer);
   if (back.hidden) dlgPrev = document.activeElement;
@@ -1987,10 +1988,10 @@ $('#themeBtn').onclick = () => setTheme(document.documentElement.getAttribute('d
 setTheme(store.get('theme', 'claro') === 'verde' ? 'verde' : 'claro');
 $('#dlgOk').onclick = () => { resolverAsk(true); cerrarDialog(); };
 $('#dlgNo').onclick = cerrarDialog;
-$('#dlgBack').addEventListener('click', e => { if (e.target.id === 'dlgBack') cerrarDialog(); });
+$('#dlgBack').addEventListener('click', e => { if (e.target.id === 'dlgBack' && !e.target.dataset.fijo) cerrarDialog(); });
 addEventListener('keydown', e => {
   if ($('#dlgBack').hidden) return;
-  if (e.key === 'Escape') cerrarDialog();
+  if (e.key === 'Escape' && !$('#dlgBack').dataset.fijo) cerrarDialog();
   if (e.key === 'Tab') { e.preventDefault(); $('#dlgOk').focus(); }
 });
 
@@ -3207,8 +3208,9 @@ function ntPintar() {
   nt.recibos.forEach(r => { const x = rep.get(r.interna) || nt.rep.find(y => ntClave(y.prov) === ntClave(r.factProv) || r.ins && ntMisma(y.prov, r.ins.fact)) || {}, xl = r.ins ? r.ins.monto : 0;
     const pm = ntZL() ? r.provMan || (r.ins && (nt.provIns || {})[r.ins.k]) : null; r.nombre = pm ? pm.nombre : x.nombre || (r.ins && r.ins.imp ? r.ins.razon : ''); r.codigo = pm ? pm.codigo : ntCodigo(r.nombre); r.montoRep = x.monto || 0; const primero = r.ins && nt.recibos.find(o => o.ins === r.ins) === r; r.monto = r.montoMan != null ? r.montoMan : r.ins && r.ins.imp ? (primero ? xl : 0) : xl && r.montoRep < xl ? xl : r.montoRep || xl;
     const suyo = d => d.rec ? d.rec === r.recibo : uno || d.clave.includes(ntClave(r.factProv)) || ntNums((r.ins && r.ins.fact) || r.factProv).concat(ntNums(r.factProv)).some(n => d.clave.includes(n)); r.facturas = nt.docs.filter(d => d.tipo !== 'empaque' && suyo(d)).map(d => d.file); r.empaques = nt.docs.filter(d => d.tipo === 'empaque' && suyo(d)).map(d => d.file); r.cont = r.contMan != null ? r.contMan : (r.ins && r.ins.cont) || ''; r.fecha = r.fechaMan != null ? r.fechaMan : nt.fechaGen != null ? nt.fechaGen : nt.capFecha || (r.ins && r.ins.fecha) || ''; if (ntZL() && (!r.env || r.env.estado === 'error')) { r.cont = ntCamion(r); r.tam = ''; } else if (!r.env || r.env.estado === 'error') r.tam = r.tamMan != null ? r.tamMan : nt.tamGen || ''; if (!r.depto) r.depto = r.ins ? ntMapDepto(r.ins.depto) : ''; if (r.ins && r.ins.imp) r.ins.comprador = 'Compras ' + (r.depto || r.ins.depto); });
-  if (ntZL() && !nt.tramMan) { const si = nt.recibos.some(x => /^\s*S\.\s*I\b/i.test(x.nombre || '')); nt.tram = si ? 'Sababa Import' : '';
-    nt.recibos.forEach(x => { if (!x.env || x.env.estado === 'error') x.cont = ntCamion(x); }); }
+  if (!nt.tramMan) { const si = nt.recibos.some(x => /^\s*S\.?\s*I\b/i.test(x.nombre || ''));
+    if (si) { nt.tram = 'Sababa Import'; nt.tramSI = true; } else if (ntZL() || nt.tramSI) { nt.tram = ''; nt.tramSI = false; }
+    if (ntZL()) nt.recibos.forEach(x => { if (!x.env || x.env.estado === 'error') x.cont = ntCamion(x); }); }
   const chips = el('div', 'nt-chips'), chip = (t, ok) => chips.append(el('span', 'st ' + (ok ? 'ok' : 'wip'), t));
   chip(nt.instr.length ? ($('#ntTipo').value === 'imp' ? 'Filas pegadas ✓ · ' : 'Instructivo ✓ · ') + nt.instr.length + (nt.instr.length === 1 ? ' línea' : ' líneas') : ($('#ntTipo').value === 'imp' ? 'Falta pegar las filas' : 'Falta el instructivo (Excel)'), nt.instr.length);
   chip(nt.rep.length ? 'Reporte ✓ · embarque ' + nt.emb + ' · ' + nt.rep.length + ' facturas' : ntZL() ? 'Sin reporte: elige el proveedor en la lista' : 'Falta el reporte de facturas (nombres de proveedor)', nt.rep.length);
@@ -3398,7 +3400,29 @@ $('#tNotif').addEventListener('click', () => {   // 5 toques seguidos (en 3 segu
   if (_ntToques.length >= 5) { _ntToques = []; ntModoPrueba(!_ntPrueba); toast(_ntPrueba ? 'Modo prueba activado' : 'Modo producción'); }
 });
 const ntTram = () => nt.tram === 'Otros' ? nt.tramOtro || '' : nt.tram || '';
+let _ntEnviando = false;
+const ntPildora = t => { let p = $('#ntCorre'); if (!t) { if (p) p.remove(); return; }
+  if (!p) { p = el('div'); p.id = 'ntCorre'; p.setAttribute('role', 'status'); p.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:9999;background:#0f766e;color:#fff;padding:12px 20px;border-radius:999px;font-weight:700;box-shadow:0 6px 20px rgba(0,0,0,.3);white-space:nowrap'; document.body.append(p); }
+  p.textContent = '⏳ ' + t; };
+const ntAviso = o => { if ($('#dlgBack').hidden) dialog({ ...o, fijo: true }); else setTimeout(() => ntAviso(o), 500); };   // no tapa otro aviso: espera el OK
+addEventListener('beforeunload', e => { if (_ntEnviando && $('#ntCorre')) { e.preventDefault(); e.returnValue = ''; } });
+function ntYaEmitidos(pend) {   // mismo recibo con la misma fecha ya en el historial (reprogramar con otra fecha sí se permite)
+  const hechos = ntHLista().filter(x => !x.borrado && !x.prueba).flatMap(x => x.lineas);
+  return pend.filter(r => hechos.some(l => String(l.recibo) === String(r.recibo) && l.fecha === r.fecha)).map(r => r.recibo);
+}
 async function ntEnviar(pend) {
+  if (_ntEnviando) return ntAviso({ tipo: 'warn', titulo: 'Espera', texto: 'El aviso se está enviando.' });
+  _ntEnviando = true;
+  try {
+    if (!ntEsPrueba()) {
+      await ntHSync();
+      const ya = ntYaEmitidos(pend);
+      if (ya.length) return ntAviso({ tipo: 'warn', titulo: 'Ya fue emitido', texto: 'Estos recibos ya se notificaron con esa fecha: ' + ya.join(', ') + '. No se envió nada.' });
+    }
+    await ntEmitir(pend);
+  } finally { _ntEnviando = false; ntPildora(''); }
+}
+async function ntEmitir(pend) {
   if (!vigilarSesion()) return;
   if (!ntTram()) return dialog({ tipo: 'warn', titulo: 'Falta el tramitador', texto: 'Elige el tramitador (en «Otros», escribe el nombre) y vuelve a enviar.' });
   const sinComp = pend.filter(r => !(r.ins && ntComp(r)));
@@ -3418,6 +3442,7 @@ async function ntEnviar(pend) {
   if (!(await preguntar({ titulo: '¿Enviar ' + (correos.length + deBodega.length * (bods.length - 1)) + (prueba ? ' correos de PRUEBA?' : ' correos REALES?'), texto: (prueba ? 'Solo llegan a las direcciones de la fila PRUEBA. ' : '') + 'Bodega y compras, con ' + pend.length + ' recibos.' + (fuera ? ' Quedan ' + fuera + ' recibos fuera: revisa la tabla.' : ''), si: 'Enviar', no: 'Cancelar' }))) return;
   const emb = nt.emb || pend[0].recibo, depto = (orden.find(r => norm(r.depto).trim() !== 'PRUEBA') || orden[0]).depto.trim();
   const reg = { id: 'nt' + emb + '-' + Date.now().toString(36), ajuste: 'NOTIFICACION', recibo: prueba ? 'PRUEBA ' + emb : emb, depto: prueba ? 'PRUEBA' : depto, bodega: bods[0], envios: [] };
+  ntPildora('Enviando aviso… no cierres la app');
   const env = await parcEnviar(reg, 4, [...usados].map(([file, nombre]) => ({ file, nombre })), correos);
   if (!prueba) pend.forEach(r => { r.env = env; });   // la prueba no marca los recibos: luego se envían de verdad
   if (env.estado !== 'error') ntHGuardar({ ...reg, bodega: bods.join('+') }, pend, prueba);
@@ -3429,7 +3454,7 @@ async function ntEnviar(pend) {
   }
   ntPintar();
   if (env.estado === 'error') dialog({ tipo: 'warn', titulo: 'No se pudo subir', texto: 'No llegó a Dropbox (' + (env.error || 'sin conexión') + '). Toca «Enviar notificaciones» otra vez.' });
-  else { store.set('ntEnvios', ntEnvios().concat([{ json: env.json, ts: Date.now(), emb, n: pend.length, prueba, bod: ntBod(bods[0]) }])); pintarCola(); dialog({ tipo: 'ok', titulo: 'Aviso enviado', texto: 'Esperando que llegue a SharePoint.', auto: 3000 }); }
+  else { store.set('ntEnvios', ntEnvios().concat([{ json: env.json, ts: Date.now(), emb, n: pend.length, prueba, bod: ntBod(bods[0]) }])); pintarCola(); dialog({ tipo: 'ok', titulo: 'Aviso emitido', texto: 'Embarque ' + emb + '. No lo envíes otra vez. Los correos pueden tardar un poco en llegar.' }); }
 }
 let _ntRev = false;
 const ntEnvios = () => store.get('ntEnvios', []).filter(x => Date.now() - x.ts < 86400000);
@@ -3440,14 +3465,14 @@ async function ntRevisar() {
       const base = DBX_CONF + '/' + x.json, listo = await existe(base + '.ok'), sp = !listo && !x.sp && await existe(base + '.sp.ok');
       if (!listo && !sp) continue;
       if (listo) {   // el flujo confirma al enviar; el correo tarda cerca de 1 minuto en llegar
-        if (!x.okT) { store.set('ntEnvios', ntEnvios().map(y => y.json === x.json ? { ...y, sp: true, okT: Date.now() } : y)); setTimeout(ntRevisar, 68000); continue; }
-        if (Date.now() - x.okT < 68000) continue;
+        if (!x.okT) { store.set('ntEnvios', ntEnvios().map(y => y.json === x.json ? { ...y, sp: true, okT: Date.now() } : y)); setTimeout(ntRevisar, 75000); continue; }
+        if (Date.now() - x.okT < 75000) continue;
       }
       store.set('ntEnvios', listo ? ntEnvios().filter(y => y.json !== x.json) : ntEnvios().map(y => y.json === x.json ? { ...y, sp: true } : y));
-      if (!listo) { dialog({ tipo: 'ok', titulo: 'Llegó a SharePoint', texto: 'Embarque ' + x.emb + ': ahora se envían los correos.', auto: 3000 }); continue; }
+      if (!listo) { ntAviso({ tipo: 'ok', titulo: 'Llegó a SharePoint', texto: 'Embarque ' + x.emb + ': ahora se envían los correos.' }); continue; }
       nt.recibos.forEach(r => { if (r.env && r.env.json === x.json) r.env.estado = 'ok'; }); ntPintar();
       for (const p of [base + '.ok', base + '.sp.ok']) { try { await dbxApi('files/delete_v2', { path: p }); } catch (e) {} }
-      dialog({ tipo: 'ok', titulo: x.prueba ? 'Prueba entregada' : 'Notificaciones entregadas', texto: 'Los correos ya salieron (embarque ' + x.emb + ').', auto: 3000 });
+      ntAviso({ tipo: 'ok', titulo: x.prueba ? 'Prueba entregada' : 'Notificaciones entregadas', texto: 'Los correos ya salieron (embarque ' + x.emb + '). Pueden tardar unos segundos en aparecer en la bandeja.' });
     }
   } catch (e) {} finally { _ntRev = false; pintarCola(); }
 }
@@ -3479,10 +3504,16 @@ async function ntReenviar(x) {   // vuelve a subir el mismo envío guardado en e
     const env = await parcEnviar({ id: p.id, ajuste: p.ajuste, depto: p.depto, bodega: p.bodega, recibo: p.recibo, envios: [] }, p.etapa, archivos, p.correos);
     if (env.estado === 'error') throw new Error(env.error || 'Sin conexión');
     store.set('ntEnvios', ntEnvios().map(y => y.json === x.json ? { json: env.json, ts: Date.now(), emb: x.emb, n: x.n, prueba: x.prueba, bod: ntBod(p.bodega) } : y));
-    pintarCola(); dialog({ tipo: 'ok', titulo: 'Subido otra vez', texto: 'Revisa que llegue el correo.', auto: 3000 });
+    pintarCola(); dialog({ tipo: 'ok', titulo: 'Subido otra vez', texto: 'Revisa que llegue el correo.' });
   } catch (e) { dialog({ tipo: 'warn', titulo: 'No se pudo reenviar', texto: e.message }); }
   finally { _ntRe = false; }
 }
+async function ntAvance() {   // trae lo completado y los parciales hechos en otros equipos
+  await cargarNube(); ntAvisarCompletos();
+  if (document.hidden || vistaActual !== 'notif' || $('#ntHist').contains(document.activeElement)) return;
+  await parcSync(); ntHPintar();
+}
+setInterval(ntAvance, 20000); setTimeout(ntAvance, 3000); document.addEventListener('visibilitychange', ntAvance);
 const _colaNt = pintarCola; pintarCola = function () { _colaNt(); ntNotas(); };
 setInterval(ntRevisar, 12000); pintarCola();
 /* ---- Historial de notificaciones (en la nube) ---- */
@@ -3512,30 +3543,52 @@ async function ntHSync() {
   } catch (e) { ntHError = e === 404 ? 'Falta correr notificaciones.sql en Supabase: por ahora el historial solo se ve en este equipo.' : 'Sin conexión con la nube: se muestra lo de este equipo.'; }
   finally { ntHBusy = false; ntHPintar(); }
 }
+let ntHOrd = store.get('ntHOrd', 'reg-');
+const NT_ORD = [['reg-', 'Registro: más reciente'], ['reg+', 'Registro: más antiguo'], ['prog-', 'Fecha programada: más reciente'], ['prog+', 'Fecha programada: más antigua'], ['emb-', 'Embarque: mayor a menor'], ['emb+', 'Embarque: menor a mayor'], ['pzs-', 'Piezas: mayor a menor'], ['pzs+', 'Piezas: menor a mayor'], ['mon-', 'Monto: mayor a menor'], ['mon+', 'Monto: menor a mayor'], ['av-', 'Avance: mayor a menor'], ['av+', 'Avance: menor a mayor']];
+function ntHOrdenar(a) {
+  const [k, d] = [ntHOrd.slice(0, -1), ntHOrd.slice(-1) === '+' ? 1 : -1], v = { reg: x => x.ts, prog: x => String(x.lineas[0].fecha || ''), emb: x => String(x.emb), pzs: x => x.piezas, mon: x => x.monto, av: x => x.pp }[k];
+  return v ? a.sort((x, y) => d * String(v(x)).localeCompare(String(v(y)), 'es', { numeric: true }) || y.ts - x.ts) : a;
+}
+function ntHechos() {   // recibo → la emisión más reciente en «Recibo completado»
+  const m = new Map();
+  listaHist().filter(x => ntEsPrueba() || !esPrueba(x)).forEach(x => { const k = String(x.recibo).trim(); if (!m.has(k)) m.set(k, x); });
+  return m;
+}
+const ntQuien = x => 'Recibo completo · ' + (x.usuario || 'sin usuario') + ' · ' + fmtFecha(x.ts) + (x.pend ? ' · SharePoint sin confirmar' : '');
+function ntAvisarCompletos() {   // aviso fijo cuando otra persona completa un recibo ya notificado
+  if (!nubeRows) return;
+  const hechos = ntHechos(), yo = (usuario() || {}).nombre || '', vistos = store.get('ntVistos', null);
+  const mios = [...new Set(ntHLista().filter(x => !x.borrado && !!x.prueba === ntEsPrueba()).flatMap(x => x.lineas.map(l => String(l.recibo))))].filter(r => hechos.has(r));
+  const nuevos = vistos ? mios.filter(r => !vistos.includes(r) && hechos.get(r).usuario !== yo) : [];
+  store.set('ntVistos', [...new Set((vistos || []).concat(mios))].slice(-3000));
+  if (nuevos.length) ntAviso({ tipo: 'ok', titulo: nuevos.length === 1 ? 'Recibo completado' : nuevos.length + ' recibos completados', texto: nuevos.map(r => r + ' (' + (hechos.get(r).usuario || 'sin usuario') + ')').join(', ') });
+}
 function ntHDatos(todos) {
-  const hechos = new Set(listaHist().map(x => String(x.recibo)));   // lo que ya salió en «Recibo completado»
+  const hechos = ntHechos();   // lo que ya salió en «Recibo completado»
   return ntHLista().filter(x => x.lineas.length && !x.borrado && !!x.prueba === ntEsPrueba()).map(x => {
     const ls = x.lineas.map(l => {   // tipo de trabajo: parcial si tiene solicitudes en «Recibos parciales»; completo si salió en «Recibo completado»
       const ps = parcs().filter(p => String(p.recibo) === String(l.recibo)), total = Math.max(0, ...ps.map(p => p.piezasTotal || 0)) || l.piezas;
       const av = ps.length && total ? Math.min(1, ps.reduce((t, p) => t + (+efectivo(p) || 0), 0) / total) : hechos.has(String(l.recibo)) ? 1 : 0;
       const avance = l.hecho === true ? 1 : l.hecho === false ? 0 : av, ok = avance >= 1;
-      const trabajo = ps.length ? ok ? 'Parcial completado' : 'Recibo parcial · ' + Math.floor(av * 100) + '%' : hechos.has(String(l.recibo)) ? 'Recibo completo' : l.hecho ? 'Marcado a mano' : 'Pendiente';
+      const trabajo = ps.length ? ok ? 'Parcial completado' : 'Recibo parcial · ' + Math.floor(av * 100) + '%' : hechos.has(String(l.recibo)) ? ntQuien(hechos.get(String(l.recibo))) : l.hecho ? 'Marcado a mano' : 'Pendiente';
       return { ...l, ok, avance, trabajo, parcial: !!ps.length };
     });
     const suma = (a, k) => a.reduce((t, l) => t + (l[k] || 0), 0), oks = ls.filter(l => l.ok), piezas = suma(ls, 'piezas');
     return { ...x, ls, piezas, bultos: suma(ls, 'bultos'), monto: suma(ls, 'monto'), deptos: new Set(ls.map(l => l.depto)).size, facturas: new Set(ls.map(l => l.factura)).size, oks: oks.length, pr: oks.length / ls.length * 100, pp: piezas ? ls.reduce((t, l) => t + l.piezas * l.avance, 0) / piezas * 100 : 0, completos: oks.length, parciales: ls.filter(l => l.parcial && !l.ok).length, sin: ls.filter(l => !l.parcial && !l.ok).length };
   }).filter(x => todos || !ntHPend || x.oks < x.ls.length);
 }
+const ntHVista = todos => ntHOrdenar(ntHDatos(todos));
 function ntHPintar() {
   const box = $('#ntHist'); if (!box) return; box.textContent = '';
-  const datos = ntHDatos(), barra = el('div', 'wiz-nav nt-nav'), f = el('select'), ex = el('button', 'small', 'Descargar Excel');
-  [['', 'Todos'], ['1', 'Solo pendientes']].forEach(([v, t]) => f.append(Object.assign(el('option', '', t), { value: v }))); f.value = ntHPend ? '1' : ''; f.onchange = () => { ntHPend = !!f.value; ntHPintar(); };
-  ex.type = 'button'; ex.disabled = !datos.length; ex.onclick = ntHExcel; barra.append(f, ex);
+  const datos = ntHVista(), barra = el('div', 'wiz-nav nt-nav'), f = el('select'), ex = el('button', 'small', 'Descargar Excel');
+  [['', 'Todos'], ['1', 'Solo pendientes']].forEach(([v, t]) => f.append(Object.assign(el('option', '', t), { value: v }))); f.value = ntHPend ? '1' : ''; f.onchange = () => { ntHPend = !!f.value; f.blur(); ntHPintar(); };
+  const o = el('select'); o.setAttribute('aria-label', 'Ordenar por'); NT_ORD.forEach(([v, t]) => o.append(Object.assign(el('option', '', t), { value: v }))); o.value = ntHOrd; o.onchange = () => { ntHOrd = o.value; store.set('ntHOrd', ntHOrd); o.blur(); ntHPintar(); };
+  ex.type = 'button'; ex.disabled = !datos.length; ex.onclick = ntHExcel; barra.append(f, o, ex);
   box.append(el('h2', '', 'Historial de notificaciones'), barra); if (ntHError) box.append(el('p', 'warn', ntHError));
   if (!datos.length) box.append(el('p', 'hint', 'Todavía no hay envíos guardados.'));
   ntHBorrados(box);
   const lista = el('div', 'nt-lista'), enc = el('div', 'nt-fila');
-  ['', 'Fecha', 'Embarque', 'Tramitador', 'Dep / Fac', 'Bultos', 'Piezas', 'Monto', 'Estado', 'Recibos', 'Avance piezas'].forEach(t => enc.append(el('span', '', t)));
+  ['', 'Fecha', 'Embarque', 'Tramitador', 'Dep / Fac', 'Bultos', 'Piezas', 'Monto', 'Estado', 'Recibos listos', 'Avance piezas'].forEach(t => enc.append(el('span', '', t)));
   lista.append(enc); if (datos.length) box.append(lista);
   datos.forEach(x => {
     const d = el('details', 'nt-h'), s = el('summary'); d.open = ntHAbiertos.has(x.id); d.ontoggle = () => { ntHAbiertos[d.open ? 'add' : 'delete'](x.id); };
@@ -3579,7 +3632,7 @@ function ntHExcel() {   // pregunta qué Excel y de qué fechas
   document.body.append(d); d.showModal();
 }
 async function ntHArchivo(tipo, desde, hasta, pend) {
-  const envios = ntHDatos(true).map(x => ({ ...x, ls: x.ls.filter(l => (!desde || l.fecha >= desde) && (!hasta || l.fecha <= hasta) && (!pend || !l.ok)) })).filter(x => x.ls.length);
+  const envios = ntHOrdenar(ntHDatos(true)).map(x => ({ ...x, ls: x.ls.filter(l => (!desde || l.fecha >= desde) && (!hasta || l.fecha <= hasta) && (!pend || !l.ok)) })).filter(x => x.ls.length);
   if (!envios.length) { toast('No hay datos con ese filtro'); return false; }
   try {
     if (!window.ExcelJS) await loadScript('https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js');
