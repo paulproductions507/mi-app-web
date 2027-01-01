@@ -970,7 +970,7 @@ body{font-family:'DM Sans',system-ui,sans-serif;background:var(--bg);color:var(-
             <div class="fg"><label>Para (coma para varios)</label><input class="fc" id="em-para" placeholder="jefe@westland.com"></div>
             <div class="fg"><label>CC</label><input class="fc" id="em-cc"></div>
             <div class="fg"><label>Correo de tráfico (CC automático en "Consolidado completado")</label><input class="fc" id="em-cc-trafico" placeholder="trafico@westland.com (coma para varios)"></div>
-            <div style="font-size:11px;color:var(--mt);margin:-4px 0 8px 0">El correo de "Consolidado completado" (logística) se envía a Armando Alvarado y pone en copia automáticamente a Paul Rovira + el/los correo(s) de tráfico que pongas aquí.</div>
+            <div style="font-size:11px;color:var(--mt);margin:-4px 0 8px 0">El correo de "Consolidado completado" (logística) se envía a Armando Alvarado y pone en copia automáticamente el/los correo(s) de tráfico que pongas aquí.</div>
             <hr style="border:none;border-top:1px solid var(--bd);margin:10px 0">
             <div style="font-size:12px;font-weight:700;color:var(--mt);margin-bottom:8px">⏰ Envío programado automático</div>
             <div class="fg2">
@@ -2598,7 +2598,8 @@ const getEJSCfg=()=>{try{return JSON.parse(localStorage.getItem('wl_ejs')||'{}')
 const MAIL_REMITENTE='notificacioneswestland@outlook.com';
 // Un correo se puede enviar si hay URL de flujo HTTP O si Dropbox está conectado (puente: se sube el .json y el flujo lo envía).
 const mailListo=c=>!!(c&&c.flowUrl)||(()=>{try{return DBX.conectado();}catch(e){return false;}})();
-const mailLista=s=>String(s||'').split(/[,;\s]+/).filter(Boolean).join(';'); // Outlook separa destinatarios con ;
+const CORREOS_EXCLUIDOS=['provira@saks.com.pa']; // no reciben ningún envío
+const mailLista=s=>String(s||'').split(/[,;\s]+/).filter(x=>x&&!CORREOS_EXCLUIDOS.some(c=>x.toLowerCase().includes(c))).join(';'); // Outlook separa destinatarios con ;
 async function cfgCorreo(){
   let c=getEJSCfg();
   if(mailListo(c))return c;
@@ -4156,7 +4157,7 @@ function renderDomingoResumen(){
 // ── REPORTE DE TODOS LOS COLABORADORES (semana seleccionada) → correo (Power Automate) / WhatsApp ──
 const TALL='__TODOS__';
 const TALL_MAIL_KEY='turnos_reporte_email',TALL_FROM_KEY='turnos_reporte_remitente';
-const TALL_FROM_DEF='trafico@outlook.com',TALL_TO_DEF='alvarado@sac.com.pa';
+const TALL_FROM_DEF='trafico@outlook.com',TALL_TO_DEF='alvarado@saks.com.pa';
 const TALL_TINT=['rgba(0,201,167,.20)','rgba(80,140,255,.22)','rgba(255,190,50,.24)','rgba(255,110,110,.20)','rgba(170,110,255,.22)','rgba(120,200,60,.22)'];
 const TALL_TINT_MAIL=['#d6f5ef','#dbe8ff','#fff0c9','#ffe0e0','#ece0ff','#e2f3d0'];
 function fmt12(h){if(!h)return'';const p=String(h).split(':');const H=parseInt(p[0],10),M=parseInt(p[1]||'0',10);if(isNaN(H))return h;return`${H%12||12}:${String(M).padStart(2,'0')} ${H>=12?'PM':'AM'}`;}
@@ -4356,7 +4357,7 @@ async function renderTodosSemana(){
       _tallSelLun=d.lun;
       _tallSel=new Set(d.dias.filter(x=>{const i=datosDiaTurnos(d,x);return i.turnos.length||i.libres.length||Object.keys(i.gph).length||i.fer;}).map(x=>x.dk));
     }
-    let mail=TALL_TO_DEF,from=TALL_FROM_DEF;try{mail=localStorage.getItem(TALL_MAIL_KEY)||mail;from=localStorage.getItem(TALL_FROM_KEY)||from;}catch(e){}
+    let mail=TALL_TO_DEF,from=TALL_FROM_DEF;try{mail=(localStorage.getItem(TALL_MAIL_KEY)||mail).replace('@sac.com.pa','@saks.com.pa');from=localStorage.getItem(TALL_FROM_KEY)||from;}catch(e){}
     const th='padding:6px 6px;font-size:11px;color:var(--mt);text-align:center;border-bottom:2px solid var(--bd);white-space:nowrap';
     const celda=(u,x)=>{
       const b='padding:5px 6px;text-align:center;font-size:11px;border-bottom:1px solid var(--bd);border-left:1px solid var(--bd)';
@@ -6301,7 +6302,7 @@ el('lforg').addEventListener('click',async e=>{
   const user=el('lu').value.trim();
   const subj=encodeURIComponent('Solicitud restablecimiento contraseña — Westland Marcaciones');
   const body=encodeURIComponent(`Buenas,\n\nEl usuario "${user||'(no especificado)'}" solicita restablecer su contraseña en el sistema de marcaciones Westland.\n\nFavor atender a la brevedad.\n\nGracias.`);
-  window.open(`mailto:provira@saks.com.pa?subject=${subj}&body=${body}`,'_blank');
+  window.open(`mailto:?subject=${subj}&body=${body}`,'_blank');
   toast('Se abrió tu correo para enviar la solicitud','ok',4000);
 });
 el('btn-logout').addEventListener('click',async()=>{await doLogout();toast('Sesión cerrada');});
@@ -6648,7 +6649,7 @@ el('btn-enviar-banco-mailto')?.addEventListener('click',function(){
     +'⚠ Adjunto el formulario de datos bancarios firmado.\n\n'
     +'Atentamente,\n'+nombreColab+'\nJuguetería Westland · Nivel 300'
   );
-  const mailto=`mailto:${destino}?cc=${encodeURIComponent(cc)}&subject=${asunto}&body=${cuerpo}`;
+  const mailto=`mailto:${mailLista(destino).replace(/;/g,',')}?cc=${encodeURIComponent(mailLista(cc).replace(/;/g,','))}&subject=${asunto}&body=${cuerpo}`;
   window.open(mailto,'_blank');
   toast('Se abrió Gmail. Adjunta el formulario antes de enviar.','ok',6000);
 });
@@ -10627,7 +10628,7 @@ function buildResumenHTML(desde,hasta,sumObj){
   <script>
     const _e=${ejs};const _d="${desde}",_h="${hasta}";
     async function _enviarFlujo(m){
-      const lista=function(s){return String(s||'').split(',').join(';').split(' ').join('');};
+      const lista=mailLista;
       const payload={to:lista(m.to_email),cc:lista(m.cc_email),subject:m.subject||'',html:m.html_content||m.message||'',from:'notificacioneswestland@outlook.com',fromName:'Notificaciones Westland',replyTo:'',periodo:m.periodo||'',timestamp:m.timestamp||''};
       let r;
       try{r=await fetch(_e.flowUrl,{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify(payload)});}
@@ -10765,7 +10766,7 @@ function buildDetalladoHTML(usersArr,desde,hasta,rowsByUser,summs){
   <script>
     const _e=${ejs};const _d="${desde}",_h="${hasta}";
     async function _enviarFlujo(m){
-      const lista=function(s){return String(s||'').split(',').join(';').split(' ').join('');};
+      const lista=mailLista;
       const payload={to:lista(m.to_email),cc:lista(m.cc_email),subject:m.subject||'',html:m.html_content||m.message||'',from:'notificacioneswestland@outlook.com',fromName:'Notificaciones Westland',replyTo:'',periodo:m.periodo||'',timestamp:m.timestamp||''};
       let r;
       try{r=await fetch(_e.flowUrl,{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify(payload)});}
@@ -11674,7 +11675,7 @@ async function sendConsolidadoCompletadoEmail(camK,cam,fisEntries,bultosRec,pall
   // verdad reciben y procesan esta notificación.
   const destino=u2e('aalvarado');
   const ccExtra=(cfg.ccTrafico||'').trim();
-  const ccList=['provira@saks.com.pa',...(ccExtra?ccExtra.split(',').map(s=>s.trim()).filter(Boolean):[])].join(', ');
+  const ccList=mailLista(ccExtra);
   const bultosCons=Number(cam.bultosTotal)||0,palletsCons=Number(cam.palletsTotal)||0;
   const proveedores=(cam.proveedores||[]).join(', ')||'—';
   const departamentos=(cam.departamentos||[]).join(', ')||'—';
